@@ -1,10 +1,21 @@
 // =============================================
-// KONFIGURASI BACKEND URL
-// Kosongkan "" jika berjalan satu server / lokal.
-// Isi dengan URL Hugging Face Spaces saat frontend di-deploy di Vercel:
-// Contoh: const API_BASE_URL = "https://username-space.hf.space";
+// KONFIGURASI BACKEND URL & KEAMANAN
 // =============================================
 const API_BASE_URL = "";
+const MAX_BATCH_FILES = 50;
+
+/**
+ * Sanitasi string untuk mencegah DOM-based Cross-Site Scripting (XSS).
+ */
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 let currentMode = 'pdf-to-word';
 let selectedFiles = [];
@@ -802,6 +813,11 @@ document.addEventListener('DOMContentLoaded', () => {
 // IMAGE TO PDF
 // ==========================================
 function addImages(files) {
+    if (imageFiles.length + files.length > MAX_BATCH_FILES) {
+        showToast(`Maksimal ${MAX_BATCH_FILES} gambar sekaligus!`, 'error', 4000);
+        return;
+    }
+
     const validExts = ['.jpg', '.jpeg', '.png'];
     let added = 0, invalid = [];
 
@@ -813,12 +829,12 @@ function addImages(files) {
         } else invalid.push(file.name);
     }
 
-    if (invalid.length) showToast(`File tidak valid: ${invalid.join(', ')}`, 'error', 4000);
+    if (invalid.length) showToast(`File tidak valid: ${invalid.map(escapeHtml).join(', ')}`, 'error', 4000);
     if (added > 0) { updatePreview(); showToast(`${added} gambar ditambahkan`, 'success', 2000); }
 }
 
 function removeImage(index) {
-    showModal('Hapus Gambar', `Hapus <span class="highlight-filename">${imageFiles[index].file.name}</span>?`, 'Hapus', 'danger', () => {
+    showModal('Hapus Gambar', `Hapus <span class="highlight-filename">${escapeHtml(imageFiles[index].file.name)}</span>?`, 'Hapus', 'danger', () => {
         URL.revokeObjectURL(imageFiles[index].previewUrl);
         imageFiles.splice(index, 1);
         updatePreview();
@@ -904,7 +920,7 @@ function renderImageGrid() {
                 <div class="page-label">${sizeLabel} · ${fitLabel}</div>
             </div>
             <div class="image-actions">
-                <span class="image-name">${imgData.file.name}</span>
+                <span class="image-name">${escapeHtml(imgData.file.name)}</span>
                 <div class="action-buttons">
                     <button class="action-btn move-btn" onclick="moveImage(${index}, -1)" ${index === 0 ? 'disabled' : ''}>Mundur</button>
                     <button class="action-btn move-btn" onclick="moveImage(${index}, 1)" ${index === imageFiles.length - 1 ? 'disabled' : ''}>Maju</button>
@@ -932,6 +948,10 @@ function switchMergeMode(mode) {
 }
 
 function addMergeImages(files) {
+    if (mergeImageFiles.length + files.length > MAX_BATCH_FILES) {
+        showToast(`Maksimal ${MAX_BATCH_FILES} gambar sekaligus!`, 'error', 4000);
+        return;
+    }
     const validExts = ['.jpg', '.jpeg', '.png'];
     let added = 0;
     for (let file of files) {
@@ -945,9 +965,13 @@ function addMergeImages(files) {
 }
 
 function addMergePdfs(files) {
+    if (mergePdfFiles.length + files.length > MAX_BATCH_FILES) {
+        showToast(`Maksimal ${MAX_BATCH_FILES} file PDF sekaligus!`, 'error', 4000);
+        return;
+    }
     let added = 0;
     for (let file of files) {
-        if (file.name.endsWith('.pdf')) {
+        if (file.name.toLowerCase().endsWith('.pdf')) {
             mergePdfFiles.push({ file, id: Date.now() + Math.random(), size: file.size });
             added++;
         }
@@ -1000,7 +1024,7 @@ function updateMergeImagesPreview() {
                 <div class="page-label">${sizeLabel} · ${fitLabel}</div>
             </div>
             <div class="image-actions">
-                <span class="image-name">${imgData.file.name}</span>
+                <span class="image-name">${escapeHtml(imgData.file.name)}</span>
                 <div class="action-buttons">
                     <button class="action-btn move-btn" onclick="moveMergeImage(${index}, -1)" ${index === 0 ? 'disabled' : ''}>Mundur</button>
                     <button class="action-btn move-btn" onclick="moveMergeImage(${index}, 1)" ${index === mergeImageFiles.length - 1 ? 'disabled' : ''}>Maju</button>
@@ -1049,7 +1073,7 @@ function updateMergePdfsPreview() {
             <div class="merge-pdf-preview" id="pdfPreview_${pdfData.id}">
                 <div class="pdf-preview-loading"><div class="spinner-mini"></div></div>
             </div>
-            <div class="merge-pdf-name">${pdfData.file.name}</div>
+            <div class="merge-pdf-name">${escapeHtml(pdfData.file.name)}</div>
             <div class="merge-pdf-size">${formatFileSize(pdfData.size)}</div>
             <div class="merge-pdf-actions">
                 <button class="action-btn move-btn" onclick="moveMergePdf(${index}, -1)" ${index === 0 ? 'disabled' : ''}>Mundur</button>

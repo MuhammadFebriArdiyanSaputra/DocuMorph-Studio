@@ -429,6 +429,8 @@ def split_pdf_by_ranges(input_path: str, output_dir: str, ranges: str):
     groups = [g.strip() for g in ranges.split(',') if g.strip()]
     if not groups:
         raise Exception("Range halaman tidak valid")
+    if len(groups) > 100:
+        raise Exception("Maksimal 100 range halaman per permintaan.")
 
     for idx, group in enumerate(groups, start=1):
         try:
@@ -468,6 +470,8 @@ def split_pdf_every_n(input_path: str, output_dir: str, n: int):
 
     reader = PdfReader(input_path)
     total_pages = len(reader.pages)
+    if total_pages > 0 and (total_pages / n) > 100:
+        raise Exception("Jumlah file hasil split melebihi batas aman (maks. 100 file). Silakan perbesar nilai halaman per file.")
     output_paths = []
 
     part = 1
@@ -1797,82 +1801,6 @@ def convert_pdf_to_markdown(input_path: str, output_path: str) -> str:
     return output_path
 
 
-# =============================================
-# PDF TO IMAGES CONVERTER
-# =============================================
-
-def convert_pdf_to_images(
-    input_path: str,
-    output_dir: str,
-    image_format: str = 'jpg',
-    dpi: int = 150,
-    pages: str = 'all'
-):
-    """
-    Konversi halaman PDF menjadi gambar menggunakan PyMuPDF (fitz).
-    - image_format: 'jpg' atau 'png'
-    - dpi: 150 (standar) atau 300 (kualitas cetak)
-    - pages: 'all', 'first', atau string range seperti '1-3,5'
-    Mengembalikan list path file gambar yang dihasilkan.
-    """
-    import fitz  # PyMuPDF
-
-    doc = fitz.open(input_path)
-    total_pages = doc.page_count
-
-    # Tentukan halaman yang akan diproses
-    if pages == 'first':
-        page_indices = [0]
-    elif pages == 'all':
-        page_indices = list(range(total_pages))
-    else:
-        # Parse range seperti "1-3,5,7-9" (1-indexed)
-        page_indices = []
-        for part in pages.split(','):
-            part = part.strip()
-            if '-' in part:
-                start, end = part.split('-', 1)
-                start = max(1, int(start.strip())) - 1
-                end = min(total_pages, int(end.strip())) - 1
-                page_indices.extend(range(start, end + 1))
-            elif part.isdigit():
-                idx = int(part) - 1
-                if 0 <= idx < total_pages:
-                    page_indices.append(idx)
-        page_indices = sorted(set(page_indices))
-
-    if not page_indices:
-        raise Exception("Tidak ada halaman yang valid untuk dikonversi.")
-
-    # Hitung matrix zoom dari DPI (PDF native = 72 DPI)
-    zoom = dpi / 72.0
-    matrix = fitz.Matrix(zoom, zoom)
-
-    ext = 'jpg' if image_format.lower() in ('jpg', 'jpeg') else 'png'
-    output_paths = []
-
-    for i, page_idx in enumerate(page_indices):
-        page = doc.load_page(page_idx)
-        pix = page.get_pixmap(matrix=matrix, alpha=False)
-
-        output_filename = f"page_{page_idx + 1:04d}.{ext}"
-        output_path = os.path.join(output_dir, output_filename)
-
-        if ext == 'jpg':
-            # Simpan sebagai JPEG via PIL untuk kontrol kualitas
-            from PIL import Image as PILImage
-            import io
-            img_data = pix.tobytes("ppm")
-            pil_img = PILImage.open(io.BytesIO(img_data))
-            pil_img.save(output_path, 'JPEG', quality=92, optimize=True)
-        else:
-            pix.save(output_path)
-
-        output_paths.append(output_path)
-
-    doc.close()
-    return output_paths
-
 def convert_word_to_markdown(input_path: str, output_path: str) -> str:
     """
     Convert dokumen Word (.docx atau .doc) ke Markdown.
@@ -1933,9 +1861,6 @@ def convert_word_to_markdown(input_path: str, output_path: str) -> str:
             except Exception:
                 pass
 
-    if not md_text or not md_text.strip():
-        md_text = "_Dokumen kosong atau tidak memiliki konten teks yang dapat diekstrak._"
-
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(md_text)
 
@@ -1989,6 +1914,9 @@ def convert_pdf_to_images(
     if not page_indices:
         raise Exception("Tidak ada halaman yang valid untuk dikonversi.")
 
+    if len(page_indices) > 100:
+        raise Exception("Maksimal 100 halaman per permintaan konversi ke gambar untuk mencegah kehabisan sumber daya server.")
+
     # Hitung matrix zoom dari DPI (PDF native = 72 DPI)
     zoom = dpi / 72.0
     matrix = fitz.Matrix(zoom, zoom)
@@ -2017,3 +1945,4 @@ def convert_pdf_to_images(
 
     doc.close()
     return output_paths
+

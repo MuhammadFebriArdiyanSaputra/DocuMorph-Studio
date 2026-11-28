@@ -1,21 +1,35 @@
 import sys
 import os
-
-# Pastikan direktori backend masuk sys.path agar impor lokal selalu berhasil
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-from fastapi import FastAPI, UploadFile, File, HTTPException, Form
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
-from fastapi.middleware.cors import CORSMiddleware
-from starlette.background import BackgroundTask
-from contextlib import asynccontextmanager
-import os
+import re
 import uuid
 import shutil
 import asyncio
-from typing import List, Optional
+import logging
 import json
+from typing import List, Optional
+from contextlib import asynccontextmanager
+
+# Pastikan direktori backend masuk sys.path agar impor lokal selalu berhasil
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from fastapi import FastAPI, UploadFile, File, HTTPException, Form, Request, status
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.background import BackgroundTask
+
+from security import (
+    secure_save_upload_file,
+    sanitize_filename,
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+    MAX_SINGLE_FILE_SIZE,
+    MAX_BATCH_FILES_COUNT,
+    MAX_BATCH_TOTAL_SIZE
+)
+
 from converter import (
     convert_pdf_to_word_ms_word,
     convert_pdf_to_word_preserve,
@@ -45,28 +59,45 @@ from converter import (
 )
 from utils import cleanup_old_files
 
-# =============================================
-# KONFIGURASI PATH
-# =============================================
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# ==============================================================================
+# LOGGING & KONFIGURASI PATH
+# ==============================================================================
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+)
+logger = logging.getLogger("converter_app")
+
 PROJECT_ROOT = os.path.dirname(BASE_DIR)
 FRONTEND_DIR = os.path.abspath(os.path.join(BASE_DIR, "..", "frontend"))
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")
 
-# =============================================
-# PEMBERSIHAN FILE
-# =============================================
+# ==============================================================================
+# PEMBERSIHAN FILE AMAN (Anti Path-Traversal Deletion)
+# ==============================================================================
+def _is_safe_to_delete(path: str) -> bool:
+    """Verifikasi bahwa path yang akan dihapus benar-benar di dalam UPLOAD_DIR atau OUTPUT_DIR."""
+    try:
+        real_target = os.path.realpath(path)
+        real_upload = os.path.realpath(UPLOAD_DIR)
+        real_output = os.path.realpath(OUTPUT_DIR)
+        return real_target.startswith(real_upload) or real_target.startswith(real_output)
+    except Exception:
+        return False
 
 def _delete_path(path: str):
-    """Hapus satu file atau folder. Dipakai sebagai BackgroundTask setelah response terkirim."""
+    """Hapus satu file atau folder sisa konversi."""
+    if not path or not _is_safe_to_delete(path):
+        logger.warning(f"Percobaan penghapusan di luar direktori aman dicegah: {path}")
+        return
     try:
         if os.path.isdir(path):
             shutil.rmtree(path, ignore_errors=True)
         elif os.path.exists(path):
             os.remove(path)
     except Exception as e:
-        print(f"Gagal menghapus {path}: {e}")
+        logger.warning(f"Gagal menghapus file sementara {path}: {e}")
 
 def _delete_paths(*paths: str):
     for p in paths:
@@ -74,8 +105,11 @@ def _delete_paths(*paths: str):
 
 async def _periodic_cleanup():
     while True:
-        cleanup_old_files()
-        await asyncio.sleep(600)  
+        try:
+            cleanup_old_files()
+        except Exception as e:
+            logger.error(f"Error pada cleanup_old_files: {e}")
+        await asyncio.sleep(600)  # Setiap 10 menit
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -89,28 +123,63 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
-app = FastAPI(title="Converter App - PDF, Word, Excel, PowerPoint & Images", lifespan=lifespan)
-
-# CORS middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["*"],
+# Inisialisasi FastAPI
+app = FastAPI(
+    title="Converter App - Studio Dokumen & Gambar Modern",
+    description="Aplikasi konversi dokumen dan manipulasi gambar dengan proteksi keamanan tinggi.",
+    version="2.0.0",
+    lifespan=lifespan,
+    docs_url="/docs" if os.environ.get("ENABLE_DOCS", "false").lower() == "true" else None,
+    redoc_url=None
 )
 
-# Serve frontend
+# ==============================================================================
+# MIDDLEWARE KEAMANAN
+# ==============================================================================
+# 1. Security Headers (CSP, Anti-Clickjacking, Anti-MIME sniffing)
+app.add_middleware(SecurityHeadersMiddleware)
+
+# 2. Rate Limiting (Anti-DoS / Request Flooding)
+app.add_middleware(RateLimitMiddleware, max_requests_per_minute=120, heavy_limit_per_minute=40)
+
+# 3. CORS Configuration yang Terkontrol
+allowed_origins_env = os.environ.get("ALLOWED_ORIGINS", "*")
+if allowed_origins_env.strip() == "*":
+    origins = ["*"]
+else:
+    origins = [o.strip() for o in allowed_origins_env.split(",") if o.strip()]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=False if "*" in origins else True,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["*"],
+    expose_headers=["Content-Disposition", "X-Original-Size", "X-Compressed-Size", "X-Compression-Ratio"],
+    max_age=3600,
+)
+
+# Global Exception Handler untuk Mencegah Kebocoran Informasi Server (Information Disclosure)
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    if isinstance(exc, HTTPException):
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    logger.exception(f"Unhandled error processing {request.method} {request.url.path}: {exc}")
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Terjadi kendala saat memproses dokumen. Pastikan file valid, tidak terenkripsi, dan tidak rusak."}
+    )
+
+# Static files untuk Frontend
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 
 @app.get("/")
 async def root():
     return FileResponse(os.path.join(FRONTEND_DIR, "index.html"))
 
-# =============================================
-# HELPER KONVERSI GAMBAR KE PDF (REUSABLE)
-# =============================================
-
+# ==============================================================================
+# HELPER KONVERSI GAMBAR KE PDF
+# ==============================================================================
 async def _process_images_to_pdf(
     files: List[UploadFile],
     rotations: Optional[str] = '[]',
@@ -118,31 +187,45 @@ async def _process_images_to_pdf(
     fit: Optional[str] = 'inside',
     output_prefix: str = "converted_images"
 ) -> FileResponse:
-    """Helper pemrosesan gambar ke PDF untuk menghindari duplikasi kode."""
+    if not files:
+        raise HTTPException(status_code=400, detail="Tidak ada gambar yang diunggah!")
+
+    if len(files) > MAX_BATCH_FILES_COUNT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Terlalu banyak file! Maksimal {MAX_BATCH_FILES_COUNT} gambar dalam satu proses."
+        )
+
     allowed_extensions = ('.jpg', '.jpeg', '.png')
     image_paths = []
 
     try:
-        rotation_angles = json.loads(rotations)
+        rotation_angles = json.loads(rotations) if rotations else []
+        if not isinstance(rotation_angles, list):
+            rotation_angles = [0] * len(files)
+        else:
+            rotation_angles = [int(a) % 360 for a in rotation_angles]
     except Exception:
         rotation_angles = [0] * len(files)
 
     if len(rotation_angles) != len(files):
         rotation_angles = [0] * len(files)
 
-    for file in files:
-        if not file.filename.lower().endswith(allowed_extensions):
-            _delete_paths(*image_paths)
-            raise HTTPException(400, f"File {file.filename} bukan gambar (.jpg, .jpeg, .png)!")
+    valid_page_sizes = ['A4', 'Letter', 'Legal', 'original']
+    if page_size not in valid_page_sizes:
+        page_size = 'A4'
 
-        input_filename = f"{uuid.uuid4()}_{file.filename}"
-        input_path = os.path.join(UPLOAD_DIR, input_filename)
+    valid_fits = ['inside', 'fill', 'stretch']
+    if fit not in valid_fits:
+        fit = 'inside'
 
-        with open(input_path, "wb") as buffer:
-            content = await file.read()
-            buffer.write(content)
-
-        image_paths.append(input_path)
+    try:
+        for file in files:
+            path = await secure_save_upload_file(file, UPLOAD_DIR, allowed_extensions)
+            image_paths.append(path)
+    except Exception:
+        _delete_paths(*image_paths)
+        raise
 
     output_filename = f"{uuid.uuid4()}.pdf"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
@@ -157,38 +240,33 @@ async def _process_images_to_pdf(
         )
     except Exception as e:
         _delete_paths(*image_paths)
-        raise HTTPException(500, f"Konversi gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in _process_images_to_pdf: {e}")
+        raise HTTPException(500, "Konversi gambar ke PDF gagal diproses.")
 
     _delete_paths(*image_paths)
 
+    safe_prefix = sanitize_filename(output_prefix, default_name="converted_images")
     return FileResponse(
         output_path,
         media_type='application/pdf',
-        filename=f"{output_prefix}.pdf",
+        filename=f"{safe_prefix}.pdf",
         background=BackgroundTask(_delete_path, output_path)
     )
 
-# =============================================
-# PDF TO WORD (DENGAN PILIHAN METODE)
-# =============================================
-
+# ==============================================================================
+# PDF TO WORD
+# ==============================================================================
 @app.post("/convert/pdf-to-word")
 async def pdf_to_word(
     file: UploadFile = File(...),
     method: Optional[str] = Form('auto')
 ):
-    """Convert PDF ke Word dengan pilihan metode"""
+    valid_methods = ['auto', 'ms_word', 'pdf2docx', 'ocr']
+    if method not in valid_methods:
+        method = 'auto'
 
-    if not file.filename.lower().endswith('.pdf'):
-        raise HTTPException(400, "File harus PDF!")
-
-    input_filename = f"{uuid.uuid4()}.pdf"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, ('.pdf',))
     output_filename = f"{uuid.uuid4()}.docx"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
 
@@ -203,34 +281,26 @@ async def pdf_to_word(
             convert_pdf_to_word_auto(input_path, output_path)
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Konversi gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in pdf_to_word: {e}")
+        raise HTTPException(500, "Gagal mengonversi PDF ke Word. Pastikan PDF tidak berpassword dan berisi konten yang valid.")
 
-    _delete_path(input_path)  
+    _delete_path(input_path)
 
+    base_name = sanitize_filename(os.path.splitext(file.filename or "doc")[0], default_name="doc")
     return FileResponse(
         output_path,
         media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        filename=f"converted_{os.path.splitext(file.filename)[0]}.docx",
+        filename=f"converted_{base_name}.docx",
         background=BackgroundTask(_delete_path, output_path)
     )
 
-# =============================================
+# ==============================================================================
 # WORD TO PDF
-# =============================================
-
+# ==============================================================================
 @app.post("/convert/word-to-pdf")
 async def word_to_pdf(file: UploadFile = File(...)):
-    """Convert Word ke PDF"""
-    if not file.filename.lower().endswith(('.docx', '.doc')):
-        raise HTTPException(400, "File harus Word (.docx atau .doc)!")
-
-    input_filename = f"{uuid.uuid4()}{os.path.splitext(file.filename)[1]}"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, ('.docx', '.doc'))
     output_filename = f"{uuid.uuid4()}.pdf"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
 
@@ -238,34 +308,26 @@ async def word_to_pdf(file: UploadFile = File(...)):
         convert_word_to_pdf(input_path, output_path)
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Konversi gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in word_to_pdf: {e}")
+        raise HTTPException(500, "Gagal mengonversi Word ke PDF. Pastikan Microsoft Word atau converter tersedia.")
 
     _delete_path(input_path)
 
+    base_name = sanitize_filename(os.path.splitext(file.filename or "doc")[0], default_name="doc")
     return FileResponse(
         output_path,
         media_type='application/pdf',
-        filename=f"converted_{os.path.splitext(file.filename)[0]}.pdf",
+        filename=f"converted_{base_name}.pdf",
         background=BackgroundTask(_delete_path, output_path)
     )
 
-# =============================================
+# ==============================================================================
 # PDF TO MARKDOWN (AI / LLM OPTIMIZED)
-# =============================================
-
+# ==============================================================================
 @app.post("/convert/pdf-to-markdown")
-async def pdf_to_markdown(file: UploadFile = File(...)):
-    """Convert PDF ke Markdown yang teroptimasi untuk LLM (ChatGPT, Claude, Gemini)"""
-    if not file.filename.lower().endswith('.pdf'):
-        raise HTTPException(400, "File harus PDF!")
-
-    input_filename = f"{uuid.uuid4()}.pdf"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
+async def pdf_to_markdown_endpoint(file: UploadFile = File(...)):
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, ('.pdf',))
     output_filename = f"{uuid.uuid4()}.md"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
 
@@ -273,34 +335,26 @@ async def pdf_to_markdown(file: UploadFile = File(...)):
         convert_pdf_to_markdown(input_path, output_path)
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Konversi PDF ke Markdown gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in pdf_to_markdown: {e}")
+        raise HTTPException(500, "Gagal mengonversi PDF ke Markdown.")
 
     _delete_path(input_path)
 
+    base_name = sanitize_filename(os.path.splitext(file.filename or "doc")[0], default_name="doc")
     return FileResponse(
         output_path,
         media_type='text/markdown; charset=utf-8',
-        filename=f"{os.path.splitext(file.filename)[0]}.md",
+        filename=f"{base_name}.md",
         background=BackgroundTask(_delete_path, output_path)
     )
 
-# =============================================
+# ==============================================================================
 # WORD TO MARKDOWN (AI / LLM OPTIMIZED)
-# =============================================
-
+# ==============================================================================
 @app.post("/convert/word-to-markdown")
-async def word_to_markdown(file: UploadFile = File(...)):
-    """Convert Word (.docx/.doc) ke Markdown yang teroptimasi untuk LLM"""
-    if not file.filename.lower().endswith(('.docx', '.doc')):
-        raise HTTPException(400, "File harus Word (.docx atau .doc)!")
-
-    input_filename = f"{uuid.uuid4()}{os.path.splitext(file.filename)[1]}"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
+async def word_to_markdown_endpoint(file: UploadFile = File(...)):
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, ('.docx', '.doc'))
     output_filename = f"{uuid.uuid4()}.md"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
 
@@ -308,34 +362,26 @@ async def word_to_markdown(file: UploadFile = File(...)):
         convert_word_to_markdown(input_path, output_path)
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Konversi Word ke Markdown gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in word_to_markdown: {e}")
+        raise HTTPException(500, "Gagal mengonversi Word ke Markdown.")
 
     _delete_path(input_path)
 
+    base_name = sanitize_filename(os.path.splitext(file.filename or "doc")[0], default_name="doc")
     return FileResponse(
         output_path,
         media_type='text/markdown; charset=utf-8',
-        filename=f"{os.path.splitext(file.filename)[0]}.md",
+        filename=f"{base_name}.md",
         background=BackgroundTask(_delete_path, output_path)
     )
 
-# =============================================
+# ==============================================================================
 # POWERPOINT TO PDF
-# =============================================
-
+# ==============================================================================
 @app.post("/convert/ppt-to-pdf")
 async def ppt_to_pdf(file: UploadFile = File(...)):
-    """Convert PowerPoint ke PDF"""
-    if not file.filename.lower().endswith(('.pptx', '.ppt')):
-        raise HTTPException(400, "File harus PowerPoint (.pptx atau .ppt)!")
-
-    input_filename = f"{uuid.uuid4()}{os.path.splitext(file.filename)[1]}"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, ('.pptx', '.ppt'))
     output_filename = f"{uuid.uuid4()}.pdf"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
 
@@ -343,34 +389,26 @@ async def ppt_to_pdf(file: UploadFile = File(...)):
         convert_ppt_to_pdf(input_path, output_path)
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Konversi gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in ppt_to_pdf: {e}")
+        raise HTTPException(500, "Gagal mengonversi PowerPoint ke PDF.")
 
     _delete_path(input_path)
 
+    base_name = sanitize_filename(os.path.splitext(file.filename or "presentation")[0], default_name="presentation")
     return FileResponse(
         output_path,
         media_type='application/pdf',
-        filename=f"converted_{os.path.splitext(file.filename)[0]}.pdf",
+        filename=f"converted_{base_name}.pdf",
         background=BackgroundTask(_delete_path, output_path)
     )
 
-# =============================================
+# ==============================================================================
 # PDF TO POWERPOINT
-# =============================================
-
+# ==============================================================================
 @app.post("/convert/pdf-to-ppt")
 async def pdf_to_ppt(file: UploadFile = File(...)):
-    """Convert PDF ke PowerPoint (ekstraksi teks & layout)"""
-    if not file.filename.lower().endswith('.pdf'):
-        raise HTTPException(400, "File harus PDF!")
-
-    input_filename = f"{uuid.uuid4()}.pdf"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, ('.pdf',))
     output_filename = f"{uuid.uuid4()}.pptx"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
 
@@ -378,34 +416,26 @@ async def pdf_to_ppt(file: UploadFile = File(...)):
         convert_pdf_to_ppt(input_path, output_path)
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Konversi gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in pdf_to_ppt: {e}")
+        raise HTTPException(500, "Gagal mengonversi PDF ke PowerPoint.")
 
     _delete_path(input_path)
 
+    base_name = sanitize_filename(os.path.splitext(file.filename or "presentation")[0], default_name="presentation")
     return FileResponse(
         output_path,
         media_type='application/vnd.openxmlformats-officedocument.presentationml.presentation',
-        filename=f"converted_{os.path.splitext(file.filename)[0]}.pptx",
+        filename=f"converted_{base_name}.pptx",
         background=BackgroundTask(_delete_path, output_path)
     )
 
-# =============================================
+# ==============================================================================
 # EXCEL TO PDF
-# =============================================
-
+# ==============================================================================
 @app.post("/convert/excel-to-pdf")
 async def excel_to_pdf(file: UploadFile = File(...)):
-    """Convert Excel ke PDF"""
-    if not file.filename.lower().endswith(('.xlsx', '.xls')):
-        raise HTTPException(400, "File harus Excel (.xlsx atau .xls)!")
-
-    input_filename = f"{uuid.uuid4()}{os.path.splitext(file.filename)[1]}"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, ('.xlsx', '.xls'))
     output_filename = f"{uuid.uuid4()}.pdf"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
 
@@ -413,34 +443,26 @@ async def excel_to_pdf(file: UploadFile = File(...)):
         convert_excel_to_pdf(input_path, output_path)
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Konversi gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in excel_to_pdf: {e}")
+        raise HTTPException(500, "Gagal mengonversi Excel ke PDF.")
 
     _delete_path(input_path)
 
+    base_name = sanitize_filename(os.path.splitext(file.filename or "sheet")[0], default_name="sheet")
     return FileResponse(
         output_path,
         media_type='application/pdf',
-        filename=f"converted_{os.path.splitext(file.filename)[0]}.pdf",
+        filename=f"converted_{base_name}.pdf",
         background=BackgroundTask(_delete_path, output_path)
     )
 
-# =============================================
+# ==============================================================================
 # PDF TO EXCEL
-# =============================================
-
+# ==============================================================================
 @app.post("/convert/pdf-to-excel")
 async def pdf_to_excel(file: UploadFile = File(...)):
-    """Convert PDF ke Excel (deteksi tabel)"""
-    if not file.filename.lower().endswith('.pdf'):
-        raise HTTPException(400, "File harus PDF!")
-
-    input_filename = f"{uuid.uuid4()}.pdf"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, ('.pdf',))
     output_filename = f"{uuid.uuid4()}.xlsx"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
 
@@ -448,21 +470,23 @@ async def pdf_to_excel(file: UploadFile = File(...)):
         convert_pdf_to_excel(input_path, output_path)
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Konversi gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in pdf_to_excel: {e}")
+        raise HTTPException(500, "Gagal mengonversi PDF ke Excel. Pastikan terdapat tabel yang terdeteksi.")
 
     _delete_path(input_path)
 
+    base_name = sanitize_filename(os.path.splitext(file.filename or "sheet")[0], default_name="sheet")
     return FileResponse(
         output_path,
         media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        filename=f"converted_{os.path.splitext(file.filename)[0]}.xlsx",
+        filename=f"converted_{base_name}.xlsx",
         background=BackgroundTask(_delete_path, output_path)
     )
 
-# =============================================
+# ==============================================================================
 # SPLIT PDF
-# =============================================
-
+# ==============================================================================
 @app.post("/split/pdf")
 async def split_pdf_endpoint(
     file: UploadFile = File(...),
@@ -470,28 +494,30 @@ async def split_pdf_endpoint(
     ranges: Optional[str] = Form(None),
     every_n: Optional[int] = Form(None)
 ):
-    """Split PDF berdasarkan range halaman atau tiap N halaman"""
-    if not file.filename.lower().endswith('.pdf'):
-        raise HTTPException(400, "File harus PDF!")
+    if mode not in ['range', 'every']:
+        mode = 'range'
 
-    input_filename = f"{uuid.uuid4()}.pdf"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
+    # Validasi input parameter untuk mencegah ReDoS atau Resource Exhaustion
+    if mode == 'range':
+        if not ranges or not ranges.strip():
+            raise HTTPException(400, "Range halaman tidak boleh kosong!")
+        if len(ranges) > 500:
+            raise HTTPException(400, "Format range halaman terlalu panjang.")
+        # Hanya boleh angka, koma, spasi, dan minus
+        if not re.match(r"^[0-9,\-\s]+$", ranges):
+            raise HTTPException(400, "Karakter tidak valid pada range halaman. Gunakan format seperti: 1-3, 5, 7-9")
+    else:
+        if not every_n or every_n < 1 or every_n > 5000:
+            raise HTTPException(400, "Jumlah halaman per file harus antara 1 dan 5000.")
 
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, ('.pdf',))
     split_dir = os.path.join(OUTPUT_DIR, f"split_{uuid.uuid4()}")
     os.makedirs(split_dir, exist_ok=True)
 
     try:
         if mode == 'every':
-            if not every_n or every_n < 1:
-                raise HTTPException(400, "Jumlah halaman per file tidak valid")
             output_paths = split_pdf_every_n(input_path, split_dir, every_n)
         else:
-            if not ranges or not ranges.strip():
-                raise HTTPException(400, "Range halaman tidak boleh kosong")
             output_paths = split_pdf_by_ranges(input_path, split_dir, ranges)
     except HTTPException:
         _delete_path(input_path)
@@ -500,16 +526,17 @@ async def split_pdf_endpoint(
     except Exception as e:
         _delete_path(input_path)
         _delete_path(split_dir)
-        raise HTTPException(500, f"Split gagal: {str(e)}")
+        logger.error(f"Error in split_pdf: {e}")
+        raise HTTPException(500, f"Split gagal: {str(e)[:150]}")
 
     _delete_path(input_path)
 
-    base_name = os.path.splitext(file.filename)[0]
+    base_name = sanitize_filename(os.path.splitext(file.filename or "split")[0], default_name="split")
 
     if len(output_paths) == 1:
         result_path = output_paths[0]
         media_type = 'application/pdf'
-        download_name = os.path.basename(result_path)
+        download_name = f"split_{base_name}.pdf"
         cleanup_after_send = [split_dir]
     else:
         zip_path = os.path.join(OUTPUT_DIR, f"{uuid.uuid4()}_split.zip")
@@ -527,10 +554,9 @@ async def split_pdf_endpoint(
         background=BackgroundTask(_delete_paths, *cleanup_after_send)
     )
 
-# =============================================
+# ==============================================================================
 # IMAGE TO PDF
-# =============================================
-
+# ==============================================================================
 @app.post("/convert/image-to-pdf")
 async def image_to_pdf(
     files: List[UploadFile] = File(...),
@@ -538,37 +564,27 @@ async def image_to_pdf(
     page_size: Optional[str] = Form('A4'),
     fit: Optional[str] = Form('inside')
 ):
-    """Convert gambar ke PDF dengan sorting & rotasi"""
     return await _process_images_to_pdf(
         files, rotations, page_size, fit, output_prefix="converted_images"
     )
 
-# =============================================
+# ==============================================================================
 # COMPRESS PDF
-# =============================================
-
+# ==============================================================================
 @app.post("/compress/pdf")
 async def compress_pdf_endpoint(
     file: UploadFile = File(...),
     compression_level: Optional[str] = Form('medium'),
     image_quality: Optional[int] = Form(None)
 ):
-    """Kompres file PDF"""
-
-    if not file.filename.lower().endswith('.pdf'):
-        raise HTTPException(400, "File harus PDF!")
-
     valid_levels = ['low', 'medium', 'high', 'extreme']
     if compression_level not in valid_levels:
-        raise HTTPException(400, f"Compression level harus salah satu dari: {', '.join(valid_levels)}")
+        compression_level = 'medium'
 
-    input_filename = f"{uuid.uuid4()}.pdf"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
+    if image_quality is not None and (image_quality < 10 or image_quality > 100):
+        image_quality = None
 
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, ('.pdf',))
     output_filename = f"{uuid.uuid4()}_compressed.pdf"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
 
@@ -582,50 +598,44 @@ async def compress_pdf_endpoint(
         )
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Kompresi gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in compress_pdf: {e}")
+        raise HTTPException(500, "Kompresi PDF gagal diproses.")
 
     _delete_path(input_path)
 
+    base_name = sanitize_filename(os.path.splitext(file.filename or "doc")[0], default_name="doc")
     response = FileResponse(
         output_path,
         media_type='application/pdf',
-        filename=f"compressed_{file.filename}",
+        filename=f"compressed_{base_name}.pdf",
         background=BackgroundTask(_delete_path, output_path)
     )
-    response.headers['X-Original-Size'] = str(result['original_size'])
-    response.headers['X-Compressed-Size'] = str(result['compressed_size'])
-    response.headers['X-Compression-Ratio'] = str(result['ratio'])
+    response.headers['X-Original-Size'] = str(result.get('original_size', 0))
+    response.headers['X-Compressed-Size'] = str(result.get('compressed_size', 0))
+    response.headers['X-Compression-Ratio'] = str(result.get('ratio', 0))
 
     return response
 
-# =============================================
+# ==============================================================================
 # COMPRESS IMAGE
-# =============================================
-
+# ==============================================================================
 @app.post("/compress/image")
 async def compress_image_endpoint(
     file: UploadFile = File(...),
     compression_level: Optional[str] = Form('medium'),
     quality: Optional[int] = Form(None)
 ):
-    """Kompres file gambar (JPG, PNG, WEBP)"""
-
     allowed_exts = ('.jpg', '.jpeg', '.png', '.webp')
-    ext = os.path.splitext(file.filename)[1].lower()
-    if ext not in allowed_exts:
-        raise HTTPException(400, "File harus gambar (.jpg, .jpeg, .png, .webp)!")
-
     valid_levels = ['low', 'medium', 'high', 'extreme']
     if compression_level not in valid_levels:
-        raise HTTPException(400, f"Compression level harus salah satu dari: {', '.join(valid_levels)}")
+        compression_level = 'medium'
 
-    input_filename = f"{uuid.uuid4()}{ext}"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
+    if quality is not None and (quality < 5 or quality > 100):
+        quality = None
 
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, allowed_exts)
+    ext = os.path.splitext(input_path)[1].lower()
     output_filename = f"{uuid.uuid4()}_compressed{ext}"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
 
@@ -638,7 +648,9 @@ async def compress_image_endpoint(
         )
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Kompresi gambar gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in compress_image: {e}")
+        raise HTTPException(500, "Kompresi gambar gagal diproses.")
 
     _delete_path(input_path)
 
@@ -649,46 +661,34 @@ async def compress_image_endpoint(
         '.webp': 'image/webp'
     }
     media_type = media_type_map.get(ext, 'image/jpeg')
+    base_name = sanitize_filename(os.path.splitext(file.filename or "image")[0], default_name="image")
 
     response = FileResponse(
         output_path,
         media_type=media_type,
-        filename=f"compressed_{file.filename}",
+        filename=f"compressed_{base_name}{ext}",
         background=BackgroundTask(_delete_path, output_path)
     )
-    response.headers['X-Original-Size'] = str(result['original_size'])
-    response.headers['X-Compressed-Size'] = str(result['compressed_size'])
-    response.headers['X-Compression-Ratio'] = str(result['ratio'])
+    response.headers['X-Original-Size'] = str(result.get('original_size', 0))
+    response.headers['X-Compressed-Size'] = str(result.get('compressed_size', 0))
+    response.headers['X-Compression-Ratio'] = str(result.get('ratio', 0))
 
     return response
 
-# =============================================
+# ==============================================================================
 # COMPRESS IMAGE TO TARGET SIZE (Standar Administrasi)
-# =============================================
-
+# ==============================================================================
 @app.post("/compress/image-to-target")
 async def compress_image_to_target_endpoint(
     file: UploadFile = File(...),
     target_kb: Optional[int] = Form(1000)
 ):
-    """Kompres gambar hingga di bawah target ukuran tertentu (default 1000 KB = 1 MB)"""
+    if target_kb is None or target_kb < 50 or target_kb > 10000:
+        raise HTTPException(400, "Target ukuran harus antara 50 KB dan 10.000 KB.")
 
     allowed_exts = ('.jpg', '.jpeg', '.png', '.webp')
-    ext = os.path.splitext(file.filename)[1].lower()
-    if ext not in allowed_exts:
-        raise HTTPException(400, "File harus gambar (.jpg, .jpeg, .png, .webp)!")
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, allowed_exts)
 
-    if target_kb < 50 or target_kb > 10000:
-        raise HTTPException(400, "Target ukuran harus antara 50 KB dan 10000 KB.")
-
-    input_filename = f"{uuid.uuid4()}{ext}"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
-    # Output selalu JPG karena lebih hemat ukuran
     output_filename = f"{uuid.uuid4()}_target.jpg"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
 
@@ -698,52 +698,50 @@ async def compress_image_to_target_endpoint(
             output_path,
             target_kb=target_kb
         )
-        # Fungsi mungkin mengubah output_path (selalu ke .jpg)
         actual_output = result.get('output_path', output_path)
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Kompresi ke target ukuran gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in compress_image_to_target: {e}")
+        raise HTTPException(500, "Kompresi gambar ke target ukuran gagal diproses.")
 
     _delete_path(input_path)
 
+    base_name = sanitize_filename(os.path.splitext(file.filename or "doc")[0], default_name="doc")
     response = FileResponse(
         actual_output,
         media_type='image/jpeg',
-        filename=f"admin_{os.path.splitext(file.filename)[0]}.jpg",
+        filename=f"admin_{base_name}.jpg",
         background=BackgroundTask(_delete_path, actual_output)
     )
-    response.headers['X-Original-Size'] = str(result['original_size'])
-    response.headers['X-Compressed-Size'] = str(result['compressed_size'])
-    response.headers['X-Compression-Ratio'] = str(result['ratio'])
+    response.headers['X-Original-Size'] = str(result.get('original_size', 0))
+    response.headers['X-Compressed-Size'] = str(result.get('compressed_size', 0))
+    response.headers['X-Compression-Ratio'] = str(result.get('ratio', 0))
 
     return response
 
-# =============================================
+# ==============================================================================
 # MERGE PDF & MERGE IMAGES
-# =============================================
-
+# ==============================================================================
 @app.post("/merge/pdf")
 async def merge_pdf_endpoint(
     files: List[UploadFile] = File(...),
     remove_metadata: Optional[bool] = Form(True)
 ):
-    """Gabungkan multiple file PDF"""
+    if not files:
+        raise HTTPException(400, "Tidak ada file PDF yang diunggah!")
+
+    if len(files) > MAX_BATCH_FILES_COUNT:
+        raise HTTPException(400, f"Maksimal {MAX_BATCH_FILES_COUNT} file PDF sekaligus.")
 
     pdf_paths = []
-
-    for file in files:
-        if not file.filename.lower().endswith('.pdf'):
-            _delete_paths(*pdf_paths)
-            raise HTTPException(400, f"File {file.filename} bukan PDF!")
-
-        input_filename = f"{uuid.uuid4()}_{file.filename}"
-        input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-        with open(input_path, "wb") as buffer:
-            content = await file.read()
-            buffer.write(content)
-
-        pdf_paths.append(input_path)
+    try:
+        for file in files:
+            path = await secure_save_upload_file(file, UPLOAD_DIR, ('.pdf',))
+            pdf_paths.append(path)
+    except Exception:
+        _delete_paths(*pdf_paths)
+        raise
 
     output_filename = f"{uuid.uuid4()}_merged.pdf"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
@@ -752,7 +750,9 @@ async def merge_pdf_endpoint(
         merge_pdf_files(pdf_paths, output_path, remove_metadata)
     except Exception as e:
         _delete_paths(*pdf_paths)
-        raise HTTPException(500, f"Merge gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in merge_pdf: {e}")
+        raise HTTPException(500, "Penggabungan file PDF gagal diproses.")
 
     _delete_paths(*pdf_paths)
 
@@ -770,42 +770,31 @@ async def merge_images_endpoint(
     page_size: Optional[str] = Form('A4'),
     fit: Optional[str] = Form('inside')
 ):
-    """Gabungkan multiple gambar menjadi satu PDF (menggunakan helper bersama)"""
     return await _process_images_to_pdf(
         files, rotations, page_size, fit, output_prefix=f"merged_{len(files)}_images"
     )
 
-# =============================================
+# ==============================================================================
 # REMOVE WATERMARK
-# =============================================
-
+# ==============================================================================
 @app.post("/remove-watermark")
 async def remove_watermark_endpoint(
     file: UploadFile = File(...),
     mode: Optional[str] = Form('auto'),
     inpaint_radius: Optional[int] = Form(5)
 ):
-    """Hapus watermark dari PDF/gambar"""
+    valid_modes = ['auto', 'camscanner', 'inpaint', 'bottom', 'top', 'corners', 'border']
+    if mode not in valid_modes:
+        mode = 'auto'
+
+    if inpaint_radius is None or inpaint_radius < 1 or inpaint_radius > 50:
+        inpaint_radius = 5
 
     allowed_exts = ('.pdf', '.jpg', '.jpeg', '.png')
-    if not file.filename.lower().endswith(allowed_exts):
-        raise HTTPException(400, "File harus PDF, JPG, PNG, atau JPEG!")
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, allowed_exts)
+    ext = os.path.splitext(input_path)[1].lower()
 
-    input_filename = f"{uuid.uuid4()}_{file.filename}"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
-
-    ext = os.path.splitext(file.filename)[1].lower()
-    if ext == '.pdf':
-        output_ext = '.pdf'
-    elif ext in ('.jpg', '.jpeg'):
-        output_ext = '.jpg'
-    else:
-        output_ext = '.png'
-
+    output_ext = '.pdf' if ext == '.pdf' else ('.jpg' if ext in ('.jpg', '.jpeg') else '.png')
     output_filename = f"{uuid.uuid4()}_clean{output_ext}"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
 
@@ -822,28 +811,25 @@ async def remove_watermark_endpoint(
             remove_camscanner_watermark(input_path, output_path)
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Gagal hapus watermark: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in remove_watermark: {e}")
+        raise HTTPException(500, "Gagal membersihkan watermark.")
 
     _delete_path(input_path)
 
-    if output_path.endswith('.pdf'):
-        media_type = 'application/pdf'
-    elif output_path.endswith('.png'):
-        media_type = 'image/png'
-    else:
-        media_type = 'image/jpeg'
+    media_type = 'application/pdf' if output_ext == '.pdf' else ('image/png' if output_ext == '.png' else 'image/jpeg')
+    base_name = sanitize_filename(os.path.splitext(file.filename or "doc")[0], default_name="doc")
 
     return FileResponse(
         output_path,
         media_type=media_type,
-        filename=f"clean_{file.filename}",
+        filename=f"clean_{base_name}{output_ext}",
         background=BackgroundTask(_delete_path, output_path)
     )
 
-# =============================================
+# ==============================================================================
 # SCAN & DETECT DOCUMENT
-# =============================================
-
+# ==============================================================================
 @app.post("/scan-document")
 async def scan_document_endpoint(
     file: UploadFile = File(...),
@@ -853,33 +839,36 @@ async def scan_document_endpoint(
     crop_h: Optional[int] = Form(0),
     corners: Optional[str] = Form(None)
 ):
-    """Scan dokumen dengan crop atau 4-point perspective transform"""
+    # Validasi koordinat numerik
+    crop_x = max(0, min(crop_x or 0, 50000))
+    crop_y = max(0, min(crop_y or 0, 50000))
+    crop_w = max(0, min(crop_w or 0, 50000))
+    crop_h = max(0, min(crop_h or 0, 50000))
+
+    # Parsing aman titik sudut (JSON string [[x,y], [x,y], ...])
+    corners_list = None
+    if corners and len(corners) < 1000:
+        try:
+            parsed = json.loads(corners)
+            if isinstance(parsed, list) and len(parsed) == 4:
+                valid_corners = True
+                for p in parsed:
+                    if not (isinstance(p, (list, tuple)) and len(p) == 2):
+                        valid_corners = False
+                        break
+                    if not (isinstance(p[0], (int, float)) and isinstance(p[1], (int, float))):
+                        valid_corners = False
+                        break
+                if valid_corners:
+                    corners_list = [[float(p[0]), float(p[1])] for p in parsed]
+        except Exception:
+            corners_list = None
 
     allowed_exts = ('.jpg', '.jpeg', '.png')
-    if not file.filename.lower().endswith(allowed_exts):
-        raise HTTPException(400, "File harus JPG, PNG, atau JPEG!")
-
-    input_filename = f"{uuid.uuid4()}_{file.filename}"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, allowed_exts)
 
     output_filename = f"{uuid.uuid4()}_scanned.jpg"
     output_path = os.path.join(OUTPUT_DIR, output_filename)
-
-    # Parsing 4 titik sudut (JSON string [[x,y], [x,y], ...])
-    corners_list = None
-    if corners:
-        try:
-            import json
-            parsed = json.loads(corners)
-            if isinstance(parsed, list) and len(parsed) == 4:
-                corners_list = [[float(p[0]), float(p[1])] for p in parsed]
-        except Exception as e:
-            print(f"Format corners tidak valid: {e}")
-            corners_list = None
 
     try:
         scan_document(
@@ -890,21 +879,23 @@ async def scan_document_endpoint(
         )
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Scan gagal: {str(e)}")
+        _delete_path(output_path)
+        logger.error(f"Error in scan_document: {e}")
+        raise HTTPException(500, "Scan dokumen gagal diproses.")
 
     _delete_path(input_path)
 
+    base_name = sanitize_filename(os.path.splitext(file.filename or "scanned")[0], default_name="scanned")
     return FileResponse(
         output_path,
         media_type='image/jpeg',
-        filename=f"scanned_{file.filename}",
+        filename=f"scanned_{base_name}.jpg",
         background=BackgroundTask(_delete_path, output_path)
     )
 
-# =============================================
+# ==============================================================================
 # PDF TO IMAGES
-# =============================================
-
+# ==============================================================================
 @app.post("/convert/pdf-to-image")
 async def pdf_to_image_endpoint(
     file: UploadFile = File(...),
@@ -912,24 +903,21 @@ async def pdf_to_image_endpoint(
     dpi: Optional[int] = Form(150),
     pages: Optional[str] = Form('all')
 ):
-    """Konversi halaman PDF menjadi gambar (JPG/PNG). Multi-page otomatis dikemas dalam ZIP."""
-
-    if not file.filename.lower().endswith('.pdf'):
-        raise HTTPException(400, "File harus PDF!")
-
     valid_formats = ['jpg', 'jpeg', 'png']
-    if format.lower() not in valid_formats:
-        raise HTTPException(400, "Format harus jpg atau png!")
+    if not format or format.lower() not in valid_formats:
+        format = 'jpg'
 
     if dpi not in [72, 96, 150, 200, 300]:
         dpi = 150
 
-    input_filename = f"{uuid.uuid4()}.pdf"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
+    if not pages or len(pages) > 200:
+        pages = 'all'
+    elif pages not in ['all', 'first']:
+        # Validasi format range
+        if not re.match(r"^[0-9,\-\s]+$", pages):
+            pages = 'all'
 
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, ('.pdf',))
 
     output_subdir = os.path.join(OUTPUT_DIR, f"pdf_img_{uuid.uuid4()}")
     os.makedirs(output_subdir, exist_ok=True)
@@ -945,11 +933,12 @@ async def pdf_to_image_endpoint(
     except Exception as e:
         _delete_path(input_path)
         _delete_path(output_subdir)
-        raise HTTPException(500, f"Konversi PDF ke gambar gagal: {str(e)}")
+        logger.error(f"Error in pdf_to_image: {e}")
+        raise HTTPException(500, f"Konversi PDF ke gambar gagal: {str(e)[:150]}")
 
     _delete_path(input_path)
 
-    base_name = os.path.splitext(file.filename)[0]
+    base_name = sanitize_filename(os.path.splitext(file.filename or "doc")[0], default_name="doc")
 
     if len(output_paths) == 1:
         result_path = output_paths[0]
@@ -974,33 +963,29 @@ async def pdf_to_image_endpoint(
             background=BackgroundTask(_delete_path, zip_path)
         )
 
+# ==============================================================================
+# DETECT BOUNDARY
+# ==============================================================================
 @app.post("/detect-boundary")
 async def detect_boundary_endpoint(file: UploadFile = File(...)):
-    """Deteksi boundary dokumen untuk preview"""
-
-    if not file.filename.lower().endswith(('.jpg', '.jpeg', '.png')):
-        raise HTTPException(400, "File harus gambar!")
-
-    input_filename = f"{uuid.uuid4()}_{file.filename}"
-    input_path = os.path.join(UPLOAD_DIR, input_filename)
-
-    with open(input_path, "wb") as buffer:
-        content = await file.read()
-        buffer.write(content)
+    allowed_exts = ('.jpg', '.jpeg', '.png')
+    input_path = await secure_save_upload_file(file, UPLOAD_DIR, allowed_exts)
 
     try:
         boundary = get_document_boundary(input_path)
     except Exception as e:
         _delete_path(input_path)
-        raise HTTPException(500, f"Deteksi gagal: {str(e)}")
+        logger.error(f"Error in detect_boundary: {e}")
+        raise HTTPException(500, "Deteksi batas dokumen gagal.")
     finally:
         import gc
         gc.collect()
 
     _delete_path(input_path)
-
     return boundary
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    # Hindari reload=True pada mode server publik agar hemat memori dan aman
+    reload_flag = os.environ.get("DEBUG", "false").lower() == "true"
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=reload_flag)

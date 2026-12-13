@@ -3,7 +3,7 @@ FROM python:3.10-slim
 # Install dependency level OS (Ghostscript untuk camelot, OpenCV libs, Tesseract OCR)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ghostscript \
-    libgl1-mesa-glx \
+    libgl1 \
     libglib2.0-0 \
     tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
@@ -18,10 +18,16 @@ COPY --chown=user:user requirements.txt /app/
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-COPY --chown=user:user backend/ /app/
+COPY --chown=user:user backend/ /app/backend/
+COPY --chown=user:user frontend/ /app/frontend/
 
-RUN mkdir -p /app/uploads /app/outputs
+RUN mkdir -p /app/backend/uploads /app/backend/outputs
+
+WORKDIR /app/backend
 
 EXPOSE 7860
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/', timeout=3)" || exit 1
 
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "7860"]

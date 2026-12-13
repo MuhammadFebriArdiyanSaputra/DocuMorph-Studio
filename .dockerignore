@@ -1,0 +1,33 @@
+# Git & CI metadata
+.git
+.gitignore
+Jenkinsfile
+README.md
+reports/
+
+# Temporary upload/output folders & caches
+uploads/
+outputs/
+backend/uploads/
+backend/outputs/
+backend/tests/
+backend/pytest.ini
+backend/requirements-dev.txt
+backend/test_mask_result.jpg
+
+# Python caches & virtualenvs
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+**/.pytest_cache/
+.venv/
+venv/
+.coverage
+htmlcov/
+
+# OS / IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

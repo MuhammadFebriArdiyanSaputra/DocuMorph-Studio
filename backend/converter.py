@@ -1,25 +1,28 @@
-from pdf2docx import Converter
 import os
 import sys
+
+from pdf2docx import Converter
+
 try:
     import pythoncom
     import win32com.client
 except ImportError:
     pythoncom = None
     win32com = None
+import shutil
+import tempfile
+import threading
+import uuid
+import zipfile
+
+import cv2
+import img2pdf
+import numpy as np
 from docx import Document
 from docx.shared import Cm
 from PIL import Image
-import img2pdf
-from reportlab.lib.pagesizes import A4, letter, legal
+from reportlab.lib.pagesizes import A4, legal, letter
 from reportlab.pdfgen import canvas
-import tempfile
-import shutil
-import zipfile
-import threading
-import uuid
-import cv2
-import numpy as np
 
 # =============================================
 # PDF TO WORD CONVERTERS (MULTI-METHOD)
@@ -284,8 +287,8 @@ def convert_pdf_to_ppt(input_path: str, output_path: str):
 
     try:
         from pptx import Presentation
-        from pptx.util import Emu, Pt
         from pptx.dml.color import RGBColor
+        from pptx.util import Emu, Pt
     except ImportError:
         raise Exception("python-pptx tidak terinstall. Jalankan: pip install python-pptx")
 
@@ -428,9 +431,9 @@ def split_pdf_by_ranges(input_path: str, output_dir: str, ranges: str):
 
     groups = [g.strip() for g in ranges.split(',') if g.strip()]
     if not groups:
-        raise Exception("Range halaman tidak valid")
+        raise ValueError("Range halaman tidak valid")
     if len(groups) > 100:
-        raise Exception("Maksimal 100 range halaman per permintaan.")
+        raise ValueError("Maksimal 100 range halaman per permintaan.")
 
     for idx, group in enumerate(groups, start=1):
         try:
@@ -440,7 +443,7 @@ def split_pdf_by_ranges(input_path: str, output_dir: str, ranges: str):
             else:
                 start = end = int(group)
         except ValueError:
-            raise Exception(f"Format range '{group}' tidak valid")
+            raise ValueError(f"Format range '{group}' tidak valid")
 
         start = max(1, start)
         end = min(total_pages, end)
@@ -457,7 +460,7 @@ def split_pdf_by_ranges(input_path: str, output_dir: str, ranges: str):
         output_paths.append(out_path)
 
     if not output_paths:
-        raise Exception("Tidak ada halaman valid untuk displit")
+        raise ValueError("Tidak ada halaman valid untuk displit")
 
     return output_paths
 
@@ -920,7 +923,7 @@ def compress_pdf(
 
     ratio = (1 - compressed_size / original_size) * 100 if original_size else 0
 
-    print(f"Kompresi selesai:")
+    print("Kompresi selesai:")
     print(f"  Original: {format_file_size(original_size)}")
     print(f"  Compressed: {format_file_size(compressed_size)}")
     print(f"  Saved: {ratio:.1f}%")
@@ -967,7 +970,7 @@ def merge_pdf_files(pdf_paths: list, output_path: str, remove_metadata: bool = T
             for page in reader.pages:
                 try:
                     page.compress_content_streams()
-                except:
+                except Exception:
                     pass
                 writer.add_page(page)
                 total_pages += 1
@@ -982,7 +985,7 @@ def merge_pdf_files(pdf_paths: list, output_path: str, remove_metadata: bool = T
     if remove_metadata:
         try:
             writer.add_metadata({})
-        except:
+        except Exception:
             pass
 
     with open(output_path, 'wb') as output_file:
@@ -1609,7 +1612,6 @@ def _get_document_boundary_opencv(input_path: str):
       3. HSV saturation mask (efektif untuk kartu plastik berwarna di meja kayu).
       4. Adaptive threshold (fallback untuk foto low-contrast/cahaya tidak merata).
     """
-    import numpy as np
 
     img = cv2.imread(input_path)
     if img is None:
@@ -1924,7 +1926,7 @@ def convert_pdf_to_images(
     ext = 'jpg' if image_format.lower() in ('jpg', 'jpeg') else 'png'
     output_paths = []
 
-    for i, page_idx in enumerate(page_indices):
+    for page_idx in page_indices:
         page = doc.load_page(page_idx)
         pix = page.get_pixmap(matrix=matrix, alpha=False)
 
@@ -1933,8 +1935,9 @@ def convert_pdf_to_images(
 
         if ext == 'jpg':
             # Simpan sebagai JPEG via PIL untuk kontrol kualitas
-            from PIL import Image as PILImage
             import io
+
+            from PIL import Image as PILImage
             img_data = pix.tobytes("ppm")
             pil_img = PILImage.open(io.BytesIO(img_data))
             pil_img.save(output_path, 'JPEG', quality=92, optimize=True)

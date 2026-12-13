@@ -1,10 +1,11 @@
+import logging
 import os
 import re
 import time
 import uuid
-import logging
-from typing import Dict, List, Tuple, Optional
-from fastapi import Request, HTTPException, UploadFile, status
+from typing import Dict, List, Optional, Tuple
+
+from fastapi import HTTPException, Request, UploadFile, status
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse, Response
 
@@ -88,7 +89,7 @@ async def secure_save_upload_file(
     upload_file: UploadFile,
     upload_dir: str,
     allowed_extensions: Tuple[str, ...],
-    max_size: int = MAX_SINGLE_FILE_SIZE
+    max_size: Optional[int] = None
 ) -> str:
     """
     Menyimpan file yang diunggah dengan aman:
@@ -98,6 +99,9 @@ async def secure_save_upload_file(
     4. Validasi Magic Bytes pada chunk pertama
     5. Batalkan dan bersihkan seketika jika melebihi ukuran maksimum
     """
+    if max_size is None:
+        max_size = MAX_SINGLE_FILE_SIZE
+
     raw_filename = upload_file.filename or ""
     _, ext = os.path.splitext(raw_filename.lower())
 
@@ -165,6 +169,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     - Membatasi jumlah request per menit untuk mencegah flooding & DDoS pada server CPU/GPU.
     - Otomatis membersihkan cache IP usang agar memori server tetap ringan.
     """
+    _instances: List["RateLimitMiddleware"] = []
+
     def __init__(self, app, max_requests_per_minute: int = 120, heavy_limit_per_minute: int = 40):
         super().__init__(app)
         self.max_requests = max_requests_per_minute
@@ -172,15 +178,27 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.requests_log: Dict[str, List[float]] = {}
         self.heavy_log: Dict[str, List[float]] = {}
         self.last_cleanup = time.time()
+        RateLimitMiddleware._instances.append(self)
+
+    @classmethod
+    def reset_all(cls):
+        for instance in cls._instances:
+            instance.requests_log.clear()
+            instance.heavy_log.clear()
 
     def _get_client_ip(self, request: Request) -> str:
-        # Prioritaskan header proxy jika aplikasi dideploy di balik Nginx / Hugging Face Spaces / Cloudflare
-        forwarded_for = request.headers.get("x-forwarded-for")
-        if forwarded_for:
-            return forwarded_for.split(",")[0].strip()
-        real_ip = request.headers.get("x-real-ip")
-        if real_ip:
-            return real_ip.strip()
+        # Hanya percaya header proxy bila diaktifkan secara eksplisit (mis. di balik Nginx/Cloudflare/HF Spaces)
+        # Ambil hop paling kanan pada X-Forwarded-For karena hop tersebut ditambahkan oleh proxy tepercaya, bukan klien.
+        trust_proxy = os.environ.get("TRUST_PROXY_HEADERS", "false").lower() == "true"
+        if trust_proxy:
+            real_ip = request.headers.get("x-real-ip")
+            if real_ip:
+                return real_ip.strip()
+            forwarded_for = request.headers.get("x-forwarded-for")
+            if forwarded_for:
+                parts = [p.strip() for p in forwarded_for.split(",") if p.strip()]
+                if parts:
+                    return parts[-1]
         return request.client.host if request.client else "unknown"
 
     def _cleanup_old_entries(self, now: float):

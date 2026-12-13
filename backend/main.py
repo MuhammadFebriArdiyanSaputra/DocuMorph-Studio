@@ -1,62 +1,58 @@
-import sys
+import asyncio
+import json
+import logging
 import os
 import re
-import uuid
 import shutil
-import asyncio
-import logging
-import json
-from typing import List, Optional
+import sys
+import uuid
 from contextlib import asynccontextmanager
+from typing import List, Optional
 
 # Pastikan direktori backend masuk sys.path agar impor lokal selalu berhasil
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Form, Request, status
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
-from fastapi.middleware.cors import CORSMiddleware
-from starlette.background import BackgroundTask
-
-from security import (
-    secure_save_upload_file,
-    sanitize_filename,
-    RateLimitMiddleware,
-    SecurityHeadersMiddleware,
-    MAX_SINGLE_FILE_SIZE,
-    MAX_BATCH_FILES_COUNT,
-    MAX_BATCH_TOTAL_SIZE
-)
-
 from converter import (
-    convert_pdf_to_word_ms_word,
-    convert_pdf_to_word_preserve,
-    convert_pdf_to_word_ocr,
-    convert_pdf_to_word_auto,
-    convert_word_to_pdf,
-    convert_ppt_to_pdf,
-    convert_pdf_to_ppt,
-    convert_excel_to_pdf,
-    convert_pdf_to_excel,
-    convert_images_to_pdf_with_options,
-    compress_pdf,
     compress_image,
     compress_image_to_target,
+    compress_pdf,
+    convert_excel_to_pdf,
+    convert_images_to_pdf_with_options,
+    convert_pdf_to_excel,
+    convert_pdf_to_images,
+    convert_pdf_to_markdown,
+    convert_pdf_to_ppt,
+    convert_pdf_to_word_auto,
+    convert_pdf_to_word_ms_word,
+    convert_pdf_to_word_ocr,
+    convert_pdf_to_word_preserve,
+    convert_ppt_to_pdf,
+    convert_word_to_markdown,
+    convert_word_to_pdf,
+    get_document_boundary,
     merge_pdf_files,
-    remove_watermark_auto,
     remove_camscanner_watermark,
+    remove_watermark_auto,
     remove_watermark_inpaint,
     scan_document,
-    get_document_boundary,
     split_pdf_by_ranges,
     split_pdf_every_n,
     zip_files,
-    convert_pdf_to_markdown,
-    convert_word_to_markdown,
-    convert_pdf_to_images
 )
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from security import (
+    MAX_BATCH_FILES_COUNT,
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+    sanitize_filename,
+    secure_save_upload_file,
+)
+from starlette.background import BackgroundTask
 from utils import cleanup_old_files
 
 # ==============================================================================
@@ -523,6 +519,10 @@ async def split_pdf_endpoint(
         _delete_path(input_path)
         _delete_path(split_dir)
         raise
+    except ValueError as e:
+        _delete_path(input_path)
+        _delete_path(split_dir)
+        raise HTTPException(400, str(e))
     except Exception as e:
         _delete_path(input_path)
         _delete_path(split_dir)
@@ -988,4 +988,5 @@ if __name__ == "__main__":
     import uvicorn
     # Hindari reload=True pada mode server publik agar hemat memori dan aman
     reload_flag = os.environ.get("DEBUG", "false").lower() == "true"
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=reload_flag)
+    host = os.environ.get("HOST", "127.0.0.1")
+    uvicorn.run("main:app", host=host, port=8000, reload=reload_flag)

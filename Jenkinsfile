@@ -70,11 +70,13 @@ pipeline {
 
         stage('Build Docker Image') {
             steps {
-                powershell '''
-                    $ErrorActionPreference = "Stop"
-                    docker build -f Dockerfile.txt -t "${env:IMAGE_NAME}:${env:IMAGE_TAG}" .
-                    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-                '''
+                retry(3) {
+                    powershell '''
+                        $ErrorActionPreference = "Stop"
+                        docker build -f Dockerfile.txt -t "${env:IMAGE_NAME}:${env:IMAGE_TAG}" .
+                        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                    '''
+                }
             }
         }
 

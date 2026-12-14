@@ -61,6 +61,11 @@ pipeline {
                     }
                 '''
             }
+            post {
+                always {
+                    junit allowEmptyResults: false, testResults: 'reports/junit.xml'
+                }
+            }
         }
 
         stage('Build Docker Image') {
@@ -115,7 +120,6 @@ pipeline {
 
     post {
         always {
-            junit allowEmptyResults: false, testResults: 'reports/junit.xml'
             powershell '''
                 docker rmi -f "${env:IMAGE_NAME}:${env:IMAGE_TAG}" 2>$null | Out-Null
             '''

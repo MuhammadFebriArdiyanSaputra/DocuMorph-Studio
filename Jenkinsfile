@@ -23,75 +23,91 @@ pipeline {
 
         stage('Lint & Security Check') {
             parallel {
-                stage('Python Lint, SAST & Audit') {
-                    agent {
-                        docker {
-                            image 'python:3.10-slim'
-                            reuseNode true
-                        }
-                    }
+                stage('Python Lint & SAST') {
                     steps {
-                        sh '''
-                            python -m pip install --no-cache-dir ruff bandit pip-audit
+                        powershell '''
+                            $ErrorActionPreference = "Stop"
                             ruff check backend/
+                            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                             bandit -r backend/ -x backend/tests -ll
-                            pip-audit -r requirements.txt || echo "pip-audit menemukan peringatan dependensi (non-blocking)"
+                            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                         '''
                     }
                 }
 
                 stage('Frontend JS Syntax') {
-                    agent {
-                        docker {
-                            image 'node:20-alpine'
-                            reuseNode true
-                        }
-                    }
                     steps {
-                        sh 'node --check frontend/script.js'
+                        powershell '''
+                            $ErrorActionPreference = "Stop"
+                            node --check frontend/script.js
+                            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                        '''
                     }
                 }
             }
         }
 
-        stage('Build Docker Image') {
+        stage('Run Tests') {
             steps {
-                sh "docker build -f Dockerfile.txt -t ${IMAGE_NAME}:${IMAGE_TAG} ."
+                powershell '''
+                    $ErrorActionPreference = "Stop"
+                    New-Item -ItemType Directory -Force -Path reports | Out-Null
+                    Push-Location backend
+                    try {
+                        python -m pytest -m "not slow and not windows_only" --junitxml=../reports/junit.xml
+                        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                    } finally {
+                        Pop-Location
+                    }
+                '''
             }
         }
 
-        stage('Run Tests') {
+        stage('Build Docker Image') {
             steps {
-                sh '''
-                    mkdir -p reports
-                    docker run --rm \
-                        -e ENABLE_YOLO=false \
-                        -v "$PWD/backend/tests:/app/backend/tests:ro" \
-                        -v "$PWD/backend/pytest.ini:/app/backend/pytest.ini:ro" \
-                        -v "$PWD/backend/requirements-dev.txt:/app/backend/requirements-dev.txt:ro" \
-                        -v "$PWD/reports:/app/reports" \
-                        ${IMAGE_NAME}:${IMAGE_TAG} \
-                        sh -c "pip install --no-cache-dir -r requirements-dev.txt && pytest -m 'not slow and not windows_only' --cov=. --cov-report=xml:/app/reports/coverage.xml --junitxml=/app/reports/junit.xml"
+                powershell '''
+                    $ErrorActionPreference = "Stop"
+                    docker build -f Dockerfile.txt -t "${env:IMAGE_NAME}:${env:IMAGE_TAG}" .
+                    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                 '''
             }
         }
 
         stage('Container Smoke Test') {
             steps {
-                sh '''
-                    CID=$(docker run -d -p 127.0.0.1::7860 -e ENABLE_YOLO=false ${IMAGE_NAME}:${IMAGE_TAG})
-                    trap "docker rm -f $CID >/dev/null 2>&1 || true" EXIT
-                    PORT=$(docker port $CID 7860/tcp | head -1 | sed 's/.*://')
-                    READY=0
-                    for i in $(seq 1 30); do
-                        if curl -sf -o /dev/null http://127.0.0.1:$PORT/; then
-                            READY=1
-                            break
-                        fi
-                        sleep 2
-                    done
-                    test "$READY" -eq 1
-                    curl -sf -D - -o /dev/null http://127.0.0.1:$PORT/ | grep -i 'x-content-type-options: nosniff'
+                powershell '''
+                    $ErrorActionPreference = "Stop"
+                    $cid = (docker run -d -p 127.0.0.1::7860 -e ENABLE_YOLO=false "${env:IMAGE_NAME}:${env:IMAGE_TAG}").Trim()
+                    if ($LASTEXITCODE -ne 0 -or -not $cid) { throw "Gagal menjalankan container Docker" }
+
+                    try {
+                        $portLine = (docker port $cid 7860/tcp | Select-Object -First 1)
+                        $port = ($portLine -split ':')[-1].Trim()
+                        $ready = $false
+
+                        for ($i = 0; $i -lt 30; $i++) {
+                            try {
+                                $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -UseBasicParsing -TimeoutSec 3
+                                if ($resp.StatusCode -eq 200) {
+                                    $headerVal = $resp.Headers["X-Content-Type-Options"]
+                                    if ($headerVal -ne "nosniff") {
+                                        throw "Header X-Content-Type-Options tidak sesuai: $headerVal"
+                                    }
+                                    $ready = $true
+                                    break
+                                }
+                            } catch {
+                                Start-Sleep -Seconds 2
+                            }
+                        }
+
+                        if (-not $ready) {
+                            throw "Container smoke test gagal merespons HTTP 200 pada port $port"
+                        }
+                        Write-Output "Container smoke test OK pada port $port"
+                    } finally {
+                        docker rm -f $cid | Out-Null
+                    }
                 '''
             }
         }
@@ -100,7 +116,9 @@ pipeline {
     post {
         always {
             junit allowEmptyResults: false, testResults: 'reports/junit.xml'
-            sh "docker rmi -f ${IMAGE_NAME}:${IMAGE_TAG} >/dev/null 2>&1 || true"
+            powershell '''
+                docker rmi -f "${env:IMAGE_NAME}:${env:IMAGE_TAG}" 2>$null | Out-Null
+            '''
         }
     }
 }

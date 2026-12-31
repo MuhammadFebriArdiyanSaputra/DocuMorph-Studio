@@ -67,6 +67,145 @@ Object.entries(CATEGORY_TOOLS).forEach(([cat, tools]) => {
     tools.forEach(tool => { TOOL_CATEGORY[tool] = cat; });
 });
 
+const TOOL_META = {
+    'pdf-to-word': {
+        title: 'PDF → Word',
+        desc: 'Konversi PDF ke dokumen Word (.docx) yang mudah diedit dengan dukungan OCR.',
+        badge: 'Local Fast Engine + OCR',
+        cta: 'Konversi ke Word',
+        catLabel: 'Convert'
+    },
+    'word-to-pdf': {
+        title: 'Word → PDF',
+        desc: 'Ubah file Word (.docx/.doc) menjadi PDF rapi dengan tata letak terjaga.',
+        badge: 'Local Fast Engine',
+        cta: 'Konversi ke PDF',
+        catLabel: 'Convert'
+    },
+    'pdf-to-markdown': {
+        title: 'PDF → Markdown',
+        desc: 'Ekstrak PDF menjadi Markdown (.md) bersih untuk menghemat token AI.',
+        badge: 'AI Token Saver',
+        cta: 'Ekstrak ke Markdown',
+        catLabel: 'Convert'
+    },
+    'word-to-markdown': {
+        title: 'Word → Markdown',
+        desc: 'Ekstrak dokumen Word menjadi Markdown (.md) terstruktur siap pakai untuk LLM.',
+        badge: 'AI Token Saver',
+        cta: 'Ekstrak ke Markdown',
+        catLabel: 'Convert'
+    },
+    'image-to-pdf': {
+        title: 'Image → PDF',
+        desc: 'Gabungkan banyak gambar JPG/PNG menjadi satu PDF dengan atur urutan & ukuran.',
+        badge: 'Batch Engine',
+        cta: 'Buat PDF dari Gambar',
+        catLabel: 'Convert'
+    },
+    'pdf-to-image': {
+        title: 'PDF → Gambar',
+        desc: 'Render halaman PDF menjadi gambar JPG/PNG hingga resolusi cetak 300 DPI.',
+        badge: 'PyMuPDF Renderer',
+        cta: 'Konversi ke Gambar',
+        catLabel: 'Convert'
+    },
+    'ppt-to-pdf': {
+        title: 'PowerPoint → PDF',
+        desc: 'Konversi slide presentasi (.pptx/.ppt) ke dokumen PDF siap bagikan.',
+        badge: 'Local Fast Engine',
+        cta: 'Konversi ke PDF',
+        catLabel: 'Convert'
+    },
+    'pdf-to-ppt': {
+        title: 'PDF → PowerPoint',
+        desc: 'Ubah halaman PDF menjadi slide PowerPoint (.pptx) yang siap dipresentasikan.',
+        badge: 'Local Fast Engine',
+        cta: 'Konversi ke PowerPoint',
+        catLabel: 'Convert'
+    },
+    'excel-to-pdf': {
+        title: 'Excel → PDF',
+        desc: 'Ekspor spreadsheet (.xlsx/.xls) ke PDF dengan tabel yang tetap terbaca jelas.',
+        badge: 'Local Fast Engine',
+        cta: 'Konversi ke PDF',
+        catLabel: 'Convert'
+    },
+    'pdf-to-excel': {
+        title: 'PDF → Excel',
+        desc: 'Ekstrak tabel dari PDF langsung ke file Excel (.xlsx) menggunakan deteksi tabel.',
+        badge: 'Camelot Table Engine',
+        cta: 'Konversi ke Excel',
+        catLabel: 'Convert'
+    },
+    'merge-pdf': {
+        title: 'Merge PDF',
+        desc: 'Gabungkan beberapa file PDF atau gambar menjadi satu dokumen berurutan.',
+        badge: 'Local Fast Engine',
+        cta: 'Gabungkan Dokumen',
+        catLabel: 'Edit & Organize'
+    },
+    'split-pdf': {
+        title: 'Split PDF',
+        desc: 'Pisahkan halaman PDF berdasarkan rentang halaman atau setiap N halaman.',
+        badge: 'Local Fast Engine',
+        cta: 'Pisahkan PDF',
+        catLabel: 'Edit & Organize'
+    },
+    'compress-pdf': {
+        title: 'Compress PDF',
+        desc: 'Perkecil ukuran file PDF dengan pilihan level kompresi sesuai kebutuhan.',
+        badge: 'Local Fast Engine',
+        cta: 'Kompres PDF',
+        catLabel: 'Edit & Organize'
+    },
+    'compress-image': {
+        title: 'Compress Gambar',
+        desc: 'Kompres gambar JPG, PNG, atau WEBP tanpa mengurangi ketajaman secara drastis.',
+        badge: 'Pillow Optimizer',
+        cta: 'Kompres Gambar',
+        catLabel: 'Edit & Organize'
+    },
+    'compress-image-target': {
+        title: 'Standar Administrasi',
+        desc: 'Sesuaikan ukuran gambar otomatis di bawah target (≤1 MB, 500 KB, 300 KB, atau kustom).',
+        badge: 'Auto Target Size',
+        cta: 'Kompres Sesuai Target',
+        catLabel: 'Edit & Organize'
+    },
+    'remove-watermark': {
+        title: 'Remove Watermark',
+        desc: 'Bersihkan watermark CamScanner, teks pojok, atau border dengan inpainting.',
+        badge: 'OpenCV AI Inpaint',
+        cta: 'Hapus Watermark',
+        catLabel: 'AI & Scan'
+    },
+    'scan-document': {
+        title: 'Scan Dokumen',
+        desc: 'Deteksi sudut kertas otomatis dan luruskan foto dokumen miring secara presisi.',
+        badge: 'ONNX + OpenCV',
+        cta: 'Scan & Rapikan Dokumen',
+        catLabel: 'AI & Scan'
+    }
+};
+
+function getDefaultCta(mode) {
+    return TOOL_META[mode]?.cta || 'Proses Sekarang';
+}
+
+function toggleSidebar() {
+    const sidebar = document.getElementById('appSidebar');
+    const backdrop = document.getElementById('sidebarBackdrop');
+    if (!sidebar || !backdrop) return;
+    const isOpen = sidebar.classList.toggle('open');
+    backdrop.classList.toggle('show', isOpen);
+}
+
+function closeSidebar() {
+    document.getElementById('appSidebar')?.classList.remove('open');
+    document.getElementById('sidebarBackdrop')?.classList.remove('show');
+}
+
 // Mode yang memakai area upload generik #singleFileUpload (satu file masuk, satu file keluar)
 const SINGLE_FILE_MODES = ['pdf-to-word', 'word-to-pdf', 'pdf-to-markdown', 'word-to-markdown', 'ppt-to-pdf', 'pdf-to-ppt', 'excel-to-pdf', 'pdf-to-excel'];
 const SINGLE_FILE_ACCEPT = {
@@ -83,10 +222,6 @@ const SINGLE_FILE_ACCEPT = {
 // State untuk fitur baru
 let pdfToImageFile = null;
 let compressImageTargetFile = null;
-
-function switchCategory(cat) {
-    switchTab(CATEGORY_TOOLS[cat][0]);
-}
 
 // Elemen area upload yang relevan untuk tiap mode - dipakai untuk auto-scroll di mobile
 function getActiveUploadAreaId(mode) {
@@ -190,38 +325,28 @@ function showStatus(message, type) {
 // TAB SWITCHING (kategori + sub-tool)
 // ==========================================
 function switchTab(mode) {
+    if (!TOOL_CATEGORY[mode]) mode = 'pdf-to-word';
     currentMode = mode;
-    const cat = TOOL_CATEGORY[mode];
+    const meta = TOOL_META[mode] || {};
 
-    document.querySelectorAll('.category-tab').forEach(tab => {
-        tab.classList.toggle('active', tab.dataset.category === cat);
-    });
-    document.querySelectorAll('.tool-group').forEach(group => {
-        group.style.display = group.dataset.category === cat ? 'flex' : 'none';
+    document.querySelectorAll('.nav-tool-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tool === mode);
     });
 
-    const tabTexts = {
-        'pdf-to-word': 'PDF → Word',
-        'word-to-pdf': 'Word → PDF',
-        'pdf-to-markdown': 'PDF → Markdown (AI)',
-        'word-to-markdown': 'Word → Markdown (AI)',
-        'image-to-pdf': 'Image → PDF',
-        'pdf-to-image': 'PDF → Gambar',
-        'ppt-to-pdf': 'PowerPoint → PDF',
-        'pdf-to-ppt': 'PDF → PowerPoint',
-        'excel-to-pdf': 'Excel → PDF',
-        'pdf-to-excel': 'PDF → Excel',
-        'compress-pdf': 'Compress PDF',
-        'compress-image': 'Compress Gambar',
-        'compress-image-target': 'Standar Administrasi',
-        'merge-pdf': 'Merge PDF',
-        'split-pdf': 'Split PDF',
-        'remove-watermark': 'Remove Watermark',
-        'scan-document': 'Scan Dokumen'
-    };
-    document.querySelectorAll('.tool-tab').forEach(tab => {
-        tab.classList.toggle('active', tab.textContent.trim() === tabTexts[mode]);
-    });
+    const titleEl = document.getElementById('activeToolTitle');
+    const descEl = document.getElementById('activeToolDesc');
+    const badgeEl = document.getElementById('activeToolBadge');
+    if (titleEl && meta.title) titleEl.textContent = meta.title;
+    if (descEl && meta.desc) descEl.textContent = meta.desc;
+    if (badgeEl && meta.badge) badgeEl.textContent = meta.badge;
+
+    closeSidebar();
+
+    if (window.location.protocol !== 'file:' && window.history?.replaceState) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('tool', mode);
+        window.history.replaceState({}, '', url);
+    }
 
     // Reset state
     selectedFiles = []; imageFiles = []; compressFile = null; watermarkFile = null; scanFile = null; splitFile = null;
@@ -250,7 +375,7 @@ function switchTab(mode) {
     document.getElementById('convertBtn').style.display = 'flex';
     document.getElementById('status').className = 'status';
     document.getElementById('status').style.display = 'none';
-    document.getElementById('btnText').textContent = ['pdf-to-markdown', 'word-to-markdown'].includes(mode) ? 'Convert ke Markdown' : 'Convert Sekarang';
+    document.getElementById('btnText').textContent = getDefaultCta(mode);
     document.getElementById('compressOptions').style.display = 'none';
     document.getElementById('compressResult').style.display = 'none';
     document.getElementById('compressImageOptions').style.display = 'none';
@@ -390,7 +515,7 @@ function handleSingleFile(file) {
     selectedFiles = [file];
     document.getElementById('singleFileInfo').textContent = `${file.name} (${formatFileSize(file.size)})`;
     document.getElementById('convertBtn').disabled = false;
-    document.getElementById('btnText').textContent = ['pdf-to-markdown', 'word-to-markdown'].includes(currentMode) ? 'Convert ke Markdown' : 'Convert Sekarang';
+    document.getElementById('btnText').textContent = getDefaultCta(currentMode);
     document.getElementById('pdfConvertOptions').style.display = currentMode === 'pdf-to-word' ? 'block' : 'none';
     document.getElementById('markdownInfoBanner').style.display = ['pdf-to-markdown', 'word-to-markdown'].includes(currentMode) ? 'flex' : 'none';
 }
@@ -434,7 +559,7 @@ function resetCompress() {
     document.getElementById('compressOptions').style.display = 'none';
     document.getElementById('compressResult').style.display = 'none';
     document.getElementById('convertBtn').disabled = true;
-    document.getElementById('btnText').textContent = 'Convert Sekarang';
+    document.getElementById('btnText').textContent = getDefaultCta(currentMode);
     window.compressedBlob = null;
 }
 
@@ -463,7 +588,7 @@ function resetCompressImage() {
     document.getElementById('compressImageOptions').style.display = 'none';
     document.getElementById('compressImageResult').style.display = 'none';
     document.getElementById('convertBtn').disabled = true;
-    document.getElementById('btnText').textContent = 'Convert Sekarang';
+    document.getElementById('btnText').textContent = getDefaultCta(currentMode);
     window.compressedImageBlob = null;
 }
 
@@ -528,7 +653,7 @@ function resetCompressImageTarget() {
     document.getElementById('compressImageTargetOptions').style.display = 'none';
     document.getElementById('compressImageTargetResult').style.display = 'none';
     document.getElementById('convertBtn').disabled = true;
-    document.getElementById('btnText').textContent = 'Convert Sekarang';
+    document.getElementById('btnText').textContent = getDefaultCta(currentMode);
     window.compressedTargetBlob = null;
 }
 
@@ -1133,7 +1258,7 @@ function clearMergePdfs() { mergePdfFiles = []; updateMergePdfsPreview(); }
 function updateMergeButton() {
     const total = mergeMode === 'images' ? mergeImageFiles.length : mergePdfFiles.length;
     document.getElementById('convertBtn').disabled = total === 0;
-    document.getElementById('btnText').textContent = total > 0 ? (mergeMode === 'images' ? `Gabungkan ${total} Gambar → PDF` : `Gabungkan ${total} PDF`) : 'Convert Sekarang';
+    document.getElementById('btnText').textContent = total > 0 ? (mergeMode === 'images' ? `Gabungkan ${total} Gambar → PDF` : `Gabungkan ${total} PDF`) : getDefaultCta(currentMode);
 }
 
 // ==========================================
@@ -1477,10 +1602,106 @@ function formatFileSize(bytes) {
 }
 
 // ==========================================
+// COMMAND PALETTE (CTRL + K)
+// ==========================================
+let paletteSelectedIndex = 0;
+let paletteFilteredTools = [];
+
+function openCommandPalette() {
+    const modal = document.getElementById('commandPaletteModal');
+    const input = document.getElementById('commandPaletteInput');
+    if (!modal || !input) return;
+    input.value = '';
+    paletteSelectedIndex = 0;
+    renderCommandPalette('');
+    modal.classList.add('show');
+    setTimeout(() => input.focus(), 20);
+}
+
+function closeCommandPalette() {
+    document.getElementById('commandPaletteModal')?.classList.remove('show');
+}
+
+function renderCommandPalette(query) {
+    const list = document.getElementById('commandPaletteList');
+    if (!list) return;
+    const q = query.trim().toLowerCase();
+    paletteFilteredTools = Object.entries(TOOL_META).filter(([id, meta]) => {
+        if (!q) return true;
+        return (
+            id.toLowerCase().includes(q) ||
+            meta.title.toLowerCase().includes(q) ||
+            meta.desc.toLowerCase().includes(q) ||
+            meta.catLabel.toLowerCase().includes(q)
+        );
+    });
+
+    if (paletteFilteredTools.length === 0) {
+        list.innerHTML = '<div class="command-palette-empty">Alat tidak ditemukan. Coba kata kunci lain (misal: word, pdf, gambar, watermark).</div>';
+        return;
+    }
+
+    if (paletteSelectedIndex >= paletteFilteredTools.length) paletteSelectedIndex = 0;
+    list.innerHTML = paletteFilteredTools
+        .map(([id, meta], idx) => `
+            <button type="button" class="command-palette-item ${idx === paletteSelectedIndex ? 'selected' : ''}" data-tool="${escapeHtml(id)}">
+                <span class="command-palette-item-title">${escapeHtml(meta.title)}</span>
+                <span class="command-palette-item-cat">${escapeHtml(meta.catLabel)}</span>
+            </button>
+        `)
+        .join('');
+
+    list.querySelectorAll('.command-palette-item').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            switchTab(btn.dataset.tool);
+            closeCommandPalette();
+        });
+    });
+}
+
+// ==========================================
 // INIT
 // ==========================================
 document.addEventListener('DOMContentLoaded', () => {
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+    document.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            const palette = document.getElementById('commandPaletteModal');
+            if (palette?.classList.contains('show')) closeCommandPalette();
+            else openCommandPalette();
+            return;
+        }
+        if (e.key === 'Escape') {
+            closeModal();
+            closeCommandPalette();
+            closeSidebar();
+        }
+    });
+
+    const paletteInput = document.getElementById('commandPaletteInput');
+    paletteInput?.addEventListener('input', (e) => {
+        paletteSelectedIndex = 0;
+        renderCommandPalette(e.target.value);
+    });
+    paletteInput?.addEventListener('keydown', (e) => {
+        if (!paletteFilteredTools.length) return;
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            paletteSelectedIndex = (paletteSelectedIndex + 1) % paletteFilteredTools.length;
+            renderCommandPalette(paletteInput.value);
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            paletteSelectedIndex = (paletteSelectedIndex - 1 + paletteFilteredTools.length) % paletteFilteredTools.length;
+            renderCommandPalette(paletteInput.value);
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            const chosen = paletteFilteredTools[paletteSelectedIndex];
+            if (chosen) {
+                switchTab(chosen[0]);
+                closeCommandPalette();
+            }
+        }
+    });
 
     const modal = document.getElementById('confirmModal');
     modal?.addEventListener('click', (e) => { if (e.target.id === 'confirmModal') closeModal(); });
@@ -1489,4 +1710,9 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('fitMode')?.addEventListener('change', renderImageGrid);
     document.getElementById('mergePageSize')?.addEventListener('change', updateMergeImagesPreview);
     document.getElementById('mergeFitMode')?.addEventListener('change', updateMergeImagesPreview);
+
+    const initialTool = new URLSearchParams(window.location.search).get('tool');
+    if (initialTool && TOOL_CATEGORY[initialTool]) {
+        switchTab(initialTool);
+    }
 });

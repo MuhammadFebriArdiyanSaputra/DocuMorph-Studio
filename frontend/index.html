@@ -5,58 +5,132 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="X-Content-Type-Options" content="nosniff">
     <meta name="referrer" content="strict-origin-when-cross-origin">
-    <title>Converter App - Studio Dokumen & Gambar Modern</title>
+    <title>Converter Studio — Konversi PDF, Word, Kompresi &amp; Scan Dokumen AI</title>
+    <meta name="description" content="Aplikasi web konversi dokumen &amp; gambar: PDF ke Word, Word ke PDF, PDF ke Markdown (AI), Merge/Split PDF, Kompresi Standar Administrasi, Hapus Watermark, dan Scan Dokumen AI. Cepat, gratis, tanpa penyimpanan permanen.">
+    <meta name="keywords" content="converter pdf, pdf ke word, word ke pdf, pdf ke markdown, merge pdf, split pdf, kompres pdf, kompres gambar, hapus watermark, scan dokumen online">
+    <meta name="robots" content="index, follow">
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="canonical" href="/">
+    <meta property="og:type" content="website">
+    <meta property="og:locale" content="id_ID">
+    <meta property="og:site_name" content="Converter Studio">
+    <meta property="og:title" content="Converter Studio — Konversi PDF, Word, Kompresi &amp; Scan Dokumen AI">
+    <meta property="og:description" content="Konversi PDF, Office, Markdown AI, kompresi target ukuran administrasi, hapus watermark, dan scan dokumen perspektif dalam satu workspace cepat &amp; privat.">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Converter Studio — Konversi Dokumen &amp; Gambar">
+    <meta name="twitter:description" content="Konversi PDF ke Word/Markdown, Merge/Split PDF, Kompresi Administrasi, Hapus Watermark, dan Scan Dokumen AI.">
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "Converter Studio",
+      "description": "Aplikasi web untuk konversi PDF, Word, PowerPoint, Excel, Markdown AI, kompresi dokumen & gambar, hapus watermark, dan scan dokumen.",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "Any",
+      "inLanguage": "id",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "IDR"
+      },
+      "featureList": [
+        "PDF to Word & Word to PDF",
+        "PDF & Word to Markdown (AI)",
+        "Merge & Split PDF",
+        "Compress PDF & Target Size Image",
+        "Remove Watermark (AI Inpainting)",
+        "Document Scanner (ONNX + OpenCV)"
+      ]
+    }
+    </script>
     <!-- Google Fonts: Plus Jakarta Sans -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=18">
+    <link rel="stylesheet" href="/static/style.css?v=20">
     <!-- PDF.js untuk preview halaman pertama -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 </head>
 <body>
-    <div class="container">
-        <header class="app-header">
-            <div class="header-badge">
-                <span class="badge-dot"></span>
-                <span>High Performance Studio • Private & Secure</span>
-            </div>
-            <h1>Converter Studio</h1>
-            <p class="subtitle">Platform serbaguna untuk konversi, kompresi, dan manipulasi dokumen profesional</p>
-        </header>
+    <div class="app-shell">
+        <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebar()"></div>
 
-        <div class="converter-box">
-            <!-- Level 1: Kategori -->
-            <div class="category-container">
-                <button class="category-tab active" data-category="convert" onclick="switchCategory('convert')">Convert</button>
-                <button class="category-tab" data-category="organize" onclick="switchCategory('organize')">Edit & Organize</button>
-                <button class="category-tab" data-category="clean" onclick="switchCategory('clean')">Bersihkan & Scan</button>
+        <!-- Sidebar Navigasi Workspace -->
+        <aside class="sidebar" id="appSidebar" aria-label="Navigasi Alat">
+            <div class="sidebar-header">
+                <a href="/" class="sidebar-brand">
+                    <span class="brand-mark" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>
+                    </span>
+                    <span class="brand-text">Converter Studio</span>
+                </a>
+                <button class="sidebar-close-btn" onclick="closeSidebar()" aria-label="Tutup menu">✕</button>
             </div>
 
-            <!-- Level 2: Alat di dalam kategori -->
-            <div class="tool-group" data-category="convert">
-                <button class="tool-tab active" onclick="switchTab('pdf-to-word')">PDF → Word</button>
-                <button class="tool-tab" onclick="switchTab('word-to-pdf')">Word → PDF</button>
-                <button class="tool-tab" onclick="switchTab('pdf-to-markdown')">PDF → Markdown (AI)</button>
-                <button class="tool-tab" onclick="switchTab('word-to-markdown')">Word → Markdown (AI)</button>
-                <button class="tool-tab" onclick="switchTab('image-to-pdf')">Image → PDF</button>
-                <button class="tool-tab" onclick="switchTab('pdf-to-image')">PDF → Gambar</button>
-                <button class="tool-tab" onclick="switchTab('ppt-to-pdf')">PowerPoint → PDF</button>
-                <button class="tool-tab" onclick="switchTab('pdf-to-ppt')">PDF → PowerPoint</button>
-                <button class="tool-tab" onclick="switchTab('excel-to-pdf')">Excel → PDF</button>
-                <button class="tool-tab" onclick="switchTab('pdf-to-excel')">PDF → Excel</button>
+            <button type="button" class="sidebar-search-btn" onclick="openCommandPalette()">
+                <span class="search-btn-left">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    <span>Cari alat...</span>
+                </span>
+                <kbd class="kbd-hint">Ctrl K</kbd>
+            </button>
+
+            <nav class="sidebar-nav">
+                <div class="nav-section">
+                    <div class="nav-section-title">Convert</div>
+                    <button type="button" class="nav-tool-btn active" data-tool="pdf-to-word" onclick="switchTab('pdf-to-word')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg><span>PDF → Word</span></span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="word-to-pdf" onclick="switchTab('word-to-pdf')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 15h6"/></svg><span>Word → PDF</span></span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="pdf-to-markdown" onclick="switchTab('pdf-to-markdown')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg><span>PDF → Markdown</span></span><span class="nav-tool-badge">AI</span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="word-to-markdown" onclick="switchTab('word-to-markdown')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="10 13 8 15 10 17"/><polyline points="14 13 16 15 14 17"/></svg><span>Word → Markdown</span></span><span class="nav-tool-badge">AI</span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="image-to-pdf" onclick="switchTab('image-to-pdf')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg><span>Image → PDF</span></span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="pdf-to-image" onclick="switchTab('pdf-to-image')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg><span>PDF → Gambar</span></span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="ppt-to-pdf" onclick="switchTab('ppt-to-pdf')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg><span>PowerPoint → PDF</span></span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="pdf-to-ppt" onclick="switchTab('pdf-to-ppt')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h20v14H2z"/><path d="m10 8 4 2-4 2V8z"/><line x1="12" y1="17" x2="12" y2="21"/></svg><span>PDF → PowerPoint</span></span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="excel-to-pdf" onclick="switchTab('excel-to-pdf')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></svg><span>Excel → PDF</span></span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="pdf-to-excel" onclick="switchTab('pdf-to-excel')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v18H3z"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="12" y1="9" x2="12" y2="21"/></svg><span>PDF → Excel</span></span></button>
+                </div>
+
+                <div class="nav-section">
+                    <div class="nav-section-title">Edit &amp; Organize</div>
+                    <button type="button" class="nav-tool-btn" data-tool="merge-pdf" onclick="switchTab('merge-pdf')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg><span>Merge PDF</span></span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="split-pdf" onclick="switchTab('split-pdf')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg><span>Split PDF</span></span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="compress-pdf" onclick="switchTab('compress-pdf')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg><span>Compress PDF</span></span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="compress-image" onclick="switchTab('compress-image')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Compress Gambar</span></span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="compress-image-target" onclick="switchTab('compress-image-target')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><line x1="12" y1="3" x2="12" y2="8"/></svg><span>Standar Administrasi</span></span></button>
+                </div>
+
+                <div class="nav-section">
+                    <div class="nav-section-title">AI &amp; Scan</div>
+                    <button type="button" class="nav-tool-btn" data-tool="remove-watermark" onclick="switchTab('remove-watermark')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg><span>Remove Watermark</span></span><span class="nav-tool-badge">AI</span></button>
+                    <button type="button" class="nav-tool-btn" data-tool="scan-document" onclick="switchTab('scan-document')"><span class="nav-tool-left"><svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg><span>Scan Dokumen</span></span><span class="nav-tool-badge">ONNX</span></button>
+                </div>
+            </nav>
+
+            <div class="sidebar-footer">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span>Maks. 50 MB • Hapus otomatis 30m</span>
             </div>
-            <div class="tool-group" data-category="organize" style="display: none;">
-                <button class="tool-tab" onclick="switchTab('merge-pdf')">Merge PDF</button>
-                <button class="tool-tab" onclick="switchTab('split-pdf')">Split PDF</button>
-                <button class="tool-tab" onclick="switchTab('compress-pdf')">Compress PDF</button>
-                <button class="tool-tab" onclick="switchTab('compress-image')">Compress Gambar</button>
-                <button class="tool-tab" onclick="switchTab('compress-image-target')">Standar Administrasi</button>
-            </div>
-            <div class="tool-group" data-category="clean" style="display: none;">
-                <button class="tool-tab" onclick="switchTab('remove-watermark')">Remove Watermark</button>
-                <button class="tool-tab" onclick="switchTab('scan-document')">Scan Dokumen</button>
-            </div>
+        </aside>
+
+        <!-- Area Kerja Utama -->
+        <main class="workspace-main">
+            <header class="workspace-topbar">
+                <div class="topbar-left">
+                    <button type="button" class="mobile-menu-btn" onclick="toggleSidebar()" aria-label="Buka menu alat">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+                    </button>
+                    <div class="topbar-title-group">
+                        <div class="topbar-title-row">
+                            <h1 id="activeToolTitle">PDF → Word</h1>
+                            <span class="engine-badge" id="activeToolBadge">Local Fast Engine</span>
+                        </div>
+                        <p class="topbar-desc" id="activeToolDesc">Konversi PDF ke dokumen Word (.docx) yang mudah diedit dengan dukungan OCR.</p>
+                    </div>
+                </div>
+            </header>
+
+            <div class="workspace-content">
+                <div class="converter-box">
 
             <!-- Single file: PDF<->Word, PPT->PDF, PDF->PPT, Excel->PDF, PDF->Excel -->
             <div id="singleFileUpload" class="upload-area">
@@ -617,6 +691,10 @@
                     </div>
                 </div>
 
+                <p class="scan-scope-note">
+                    <strong>Catatan:</strong> Deteksi otomatis dioptimalkan untuk foto <strong>dokumen kertas</strong> (surat, A4, kwitansi) dengan latar kontras. Untuk objek non-dokumen atau sudut yang kurang pas, geser 4 titik sudut secara manual.
+                </p>
+
                 <!-- Preview & Crop Area (CamScanner-Style 4-Corner Perspective Warp) -->
                 <div id="scanPreviewContainer" style="display: none;">
                     <div class="scan-preview-box">
@@ -647,35 +725,25 @@
             </div>
 
             <button class="convert-btn" id="convertBtn" disabled>
-                <span id="btnText">Convert Sekarang</span>
+                <span id="btnText">Konversi ke Word</span>
                 <div class="spinner" id="spinner" style="display: none;"></div>
             </button>
 
             <div class="status" id="status"></div>
-        </div>
+                </div>
+            </div>
+        </main>
+    </div>
 
-        <div class="features">
-            <div class="feature-card">
-                <div class="feature-icon">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-                </div>
-                <h3>Proses Cepat & Efisien</h3>
-                <p>Mesin konversi berbasis native Python & FastAPI tanpa antrean server publik.</p>
+    <!-- Command Palette (Ctrl + K) -->
+    <div id="commandPaletteModal" class="modal-overlay" onclick="if(event.target===this) closeCommandPalette()">
+        <div class="command-palette-box" role="dialog" aria-modal="true" aria-label="Pencarian Cepat Alat">
+            <div class="command-palette-input-wrap">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input type="text" id="commandPaletteInput" class="command-palette-input" placeholder="Ketik nama alat (misal: Word, Watermark, Kompres)..." autocomplete="off">
+                <kbd class="kbd-hint">ESC</kbd>
             </div>
-            <div class="feature-card">
-                <div class="feature-icon">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                </div>
-                <h3>Privasi & Keamanan Penuh</h3>
-                <p>File tidak disimpan secara permanen dan otomatis dibersihkan secara berkala.</p>
-            </div>
-            <div class="feature-card">
-                <div class="feature-icon">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-                </div>
-                <h3>Ekosistem Lengkap</h3>
-                <p>Konversi dokumen Office, PDF split/merge, kompresi cerdas, hingga AI crop & clean.</p>
-            </div>
+            <div id="commandPaletteList" class="command-palette-list"></div>
         </div>
     </div>
 
@@ -701,6 +769,6 @@
         <span id="toastMessage"></span>
     </div>
 
-    <script src="/static/script.js?v=18"></script>
+    <script src="/static/script.js?v=19"></script>
 </body>
 </html>

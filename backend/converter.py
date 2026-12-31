@@ -1397,15 +1397,17 @@ def _order_corners(pts):
     return rect
 
 # =============================================
-# DETEKSI AREA DOKUMEN (YOLOv8 + FALLBACK OPENCV)
+# =============================================
+# DETEKSI AREA DOKUMEN (ONNX Runtime + FALLBACK OPENCV)
 # =============================================
 
-# Lokasi model hasil pelatihan: backend/models/best.pt
+# Lokasi model hasil pelatihan (ONNX): backend/models/best.onnx
 YOLO_MODEL_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "models", "best.pt"
+    os.path.dirname(os.path.abspath(__file__)), "models", "best.onnx"
 )
 # Deteksi di bawah nilai ini diabaikan, lalu dipakai metode OpenCV
 YOLO_CONF_THRESHOLD = 0.25
+YOLO_INPUT_SIZE = 640
 
 _yolo_model = None
 _yolo_load_attempted = False
@@ -1413,9 +1415,9 @@ _yolo_lock = threading.Lock()
 
 def _get_yolo_model():
     """
-    Muat model YOLO satu kali (lazy). Mengembalikan None jika ultralytics
-    belum terinstall, file best.pt tidak ada, atau model gagal dimuat,
-    sehingga aplikasi tetap berjalan memakai metode OpenCV.
+    Muat model YOLO ONNX satu kali (lazy) via onnxruntime.
+    Mengembalikan None jika onnxruntime belum terinstall, file best.onnx tidak ada,
+    atau model gagal dimuat, sehingga aplikasi tetap berjalan memakai metode OpenCV.
     """
     global _yolo_model, _yolo_load_attempted
 
@@ -1437,45 +1439,75 @@ def _get_yolo_model():
             return None
 
         try:
-            import torch
-            torch.set_num_threads(1)
-            from ultralytics import YOLO
-            _yolo_model = YOLO(YOLO_MODEL_PATH)
-            print("Model YOLO berhasil dimuat.")
+            import onnxruntime as ort
+            sess_opts = ort.SessionOptions()
+            sess_opts.intra_op_num_threads = 1
+            sess_opts.inter_op_num_threads = 1
+            _yolo_model = ort.InferenceSession(
+                YOLO_MODEL_PATH,
+                sess_options=sess_opts,
+                providers=["CPUExecutionProvider"],
+            )
+            print("Model YOLO ONNX berhasil dimuat.")
         except ImportError:
-            print("ultralytics tidak terinstall (pip install ultralytics), memakai metode OpenCV.")
+            print("onnxruntime tidak terinstall (pip install onnxruntime), memakai metode OpenCV.")
             _yolo_model = None
         except Exception as e:
-            print(f"Gagal memuat model YOLO: {e}. Memakai metode OpenCV.")
+            print(f"Gagal memuat model YOLO ONNX: {e}. Memakai metode OpenCV.")
             _yolo_model = None
 
     return _yolo_model
 
+def _letterbox_yolo(img, target_size=YOLO_INPUT_SIZE):
+    """Resize dan pad gambar ke (target_size, target_size) sesuai preprocessing YOLO."""
+    ih, iw = img.shape[:2]
+    r = min(target_size / float(ih), target_size / float(iw))
+    new_w = int(round(iw * r))
+    new_h = int(round(ih * r))
+    dw = (target_size - new_w) / 2.0
+    dh = (target_size - new_h) / 2.0
+
+    if (iw, ih) != (new_w, new_h):
+        resized = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+    else:
+        resized = img
+
+    top = int(round(dh - 0.1))
+    bottom = int(round(dh + 0.1))
+    left = int(round(dw - 0.1))
+    right = int(round(dw + 0.1))
+
+    padded = cv2.copyMakeBorder(
+        resized, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(114, 114, 114)
+    )
+    rgb = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB)
+    blob = np.ascontiguousarray(rgb.transpose(2, 0, 1), dtype=np.float32) / 255.0
+    return np.expand_dims(blob, axis=0), r, left, top
+
 def _detect_boundary_yolo(img):
     """
-    Jalankan YOLO (detection atau segmentation) pada gambar (BGR array dari cv2).
+    Jalankan YOLO ONNX (detection atau segmentation) pada gambar (BGR array dari cv2).
 
     Untuk model segmentasi (YOLOv11-seg, YOLOv8-seg):
       - Ekstrak 4 titik sudut (quadrilateral) dari polygon mask dengan convex hull
         dan approxPolyDP / minAreaRect sehingga mendukung dokumen miring / jajar genjang.
       - Pakai mask polygon untuk bounding box dan sudut sebenarnya.
     Untuk model detection biasa:
-      - Pakai boxes.xyxy.
+      - Pakai bounding box output.
 
     Validasi tambahan:
       - Coverage 8%–99% dari luas gambar (dokumen kertas A4 dari dekat sering mengisi 90-98% frame).
       - Aspek rasio 1.0–4.2 (rentang wajar dokumen/kartu).
     """
-    model = _get_yolo_model()
-    if model is None:
+    session = _get_yolo_model()
+    if session is None:
         return None
 
     h, w = img.shape[:2]
     img_area = w * h
 
-    # Optimalisasi memori untuk hosting dengan RAM terbatas (Render Free 512 MB):
+    # Optimalisasi memori untuk hosting dengan RAM terbatas:
     # Downscale sementara jika gambar beresolusi tinggi (misal foto kamera HP 3000x4000) ke max 1024px.
-    # YOLOv11 input tetap 640x640, sehingga presisi sama persis namun memangkas pemakaian RAM hingga 90%!
     max_dim = 1024
     scale = 1.0
     if max(h, w) > max_dim:
@@ -1487,73 +1519,111 @@ def _detect_boundary_yolo(img):
         infer_img = img
 
     try:
-        import torch
-        torch.set_num_threads(1)
-        with torch.inference_mode():
-            result = model(infer_img, imgsz=640, conf=YOLO_CONF_THRESHOLD, verbose=False)[0]
+        blob, r, pad_x, pad_y = _letterbox_yolo(infer_img, YOLO_INPUT_SIZE)
+        input_name = session.get_inputs()[0].name
+        outputs = session.run(None, {input_name: blob})
     except Exception as e:
-        print(f"Inferensi YOLO gagal: {e}. Memakai metode OpenCV.")
+        print(f"Inferensi YOLO ONNX gagal: {e}. Memakai metode OpenCV.")
         if infer_img is not img:
             del infer_img
         return None
+    finally:
+        if 'blob' in locals():
+            del blob
 
-    boxes = result.boxes
-    if boxes is None or len(boxes) == 0:
-        del result
-        if infer_img is not img:
-            del infer_img
+    if infer_img is not img:
+        del infer_img
+
+    pred = outputs[0][0].T  # (8400, 4 + num_classes + num_masks)
+    protos = outputs[1][0] if len(outputs) > 1 else None
+    num_masks = protos.shape[0] if protos is not None else 0
+    num_classes = pred.shape[1] - 4 - num_masks
+    if num_classes <= 0:
+        del outputs
         return None
 
-    # --- Pilih deteksi dengan confidence tertinggi ---
-    best = int(boxes.conf.argmax())
+    scores = pred[:, 4 : 4 + num_classes].max(axis=1)
+    best_idx = int(np.argmax(scores))
+    if float(scores[best_idx]) < YOLO_CONF_THRESHOLD:
+        del outputs
+        return None
 
+    best_row = pred[best_idx]
+    cx, cy, bw_box, bh_box = best_row[:4]
+    x1_lb = float(cx - bw_box / 2.0)
+    y1_lb = float(cy - bh_box / 2.0)
+    x2_lb = float(cx + bw_box / 2.0)
+    y2_lb = float(cy + bh_box / 2.0)
+
+    total_scale = r * scale
     corners = None
     x1 = y1 = x2 = y2 = None
 
     # --- Utamakan mask polygon jika model adalah segmentation ---
-    if result.masks is not None and len(result.masks) > best:
+    if protos is not None and num_masks > 0:
         try:
-            mask_pts = result.masks.xy[best]  # (N, 2) koordinat infer_img
-            if len(mask_pts) >= 4:
-                # Skala koordinat polygon mask kembali ke dimensi gambar asli
-                if scale != 1.0:
-                    pts = (mask_pts / scale).astype(np.float32)
-                else:
-                    pts = mask_pts.astype(np.float32)
+            mask_coeffs = best_row[4 + num_classes:]
+            mask_logits = np.tensordot(mask_coeffs, protos, axes=(0, 0))
+            mask_prob = 1.0 / (1.0 + np.exp(-np.clip(mask_logits, -50.0, 50.0)))
 
-                # 1. Hitung rotated minimum bounding box dari mask
-                rect = cv2.minAreaRect(pts)
-                box = cv2.boxPoints(rect)
-                rect_area = cv2.contourArea(box)
+            mh, mw = protos.shape[1], protos.shape[2]
+            sx = mw / float(YOLO_INPUT_SIZE)
+            sy = mh / float(YOLO_INPUT_SIZE)
+            mx1 = max(0, int(np.floor(x1_lb * sx)))
+            my1 = max(0, int(np.floor(y1_lb * sy)))
+            mx2 = min(mw, int(np.ceil(x2_lb * sx)))
+            my2 = min(mh, int(np.ceil(y2_lb * sy)))
 
-                # 2. Hitung polygon approx via convex hull
-                hull = cv2.convexHull(pts)
-                peri = cv2.arcLength(hull, True)
-                approx = cv2.approxPolyDP(hull, 0.02 * peri, True)
+            cropped_mask = np.zeros((mh, mw), dtype=np.uint8)
+            if mx2 > mx1 and my2 > my1:
+                cropped_mask[my1:my2, mx1:mx2] = (
+                    mask_prob[my1:my2, mx1:mx2] > 0.5
+                ).astype(np.uint8)
 
-                # Jika approx 4 titik dan luasnya tidak memotong mask (>= 88% rotated rect), pakai approx
-                if len(approx) == 4 and cv2.contourArea(approx) >= (rect_area * 0.88):
-                    quad = approx.reshape(4, 2)
-                else:
-                    quad = box
+            contours, _ = cv2.findContours(
+                cropped_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+            )
+            if contours:
+                largest_cnt = max(contours, key=cv2.contourArea)
+                mask_pts = largest_cnt.reshape(-1, 2).astype(np.float32)
+                if len(mask_pts) >= 4:
+                    # Konversi koordinat mask (mw x mh) -> letterbox (640x640) -> gambar asli
+                    pts = np.empty_like(mask_pts)
+                    pts[:, 0] = (mask_pts[:, 0] / sx - pad_x) / total_scale
+                    pts[:, 1] = (mask_pts[:, 1] / sy - pad_y) / total_scale
 
-                ordered_pts = _order_corners(quad)
-                corners = [[float(p[0]), float(p[1])] for p in ordered_pts]
-                xs = [p[0] for p in corners]
-                ys = [p[1] for p in corners]
-                x1, y1 = min(xs), min(ys)
-                x2, y2 = max(xs), max(ys)
+                    # 1. Hitung rotated minimum bounding box dari mask
+                    rect = cv2.minAreaRect(pts)
+                    box = cv2.boxPoints(rect)
+                    rect_area = cv2.contourArea(box)
+
+                    # 2. Hitung polygon approx via convex hull
+                    hull = cv2.convexHull(pts)
+                    peri = cv2.arcLength(hull, True)
+                    approx = cv2.approxPolyDP(hull, 0.02 * peri, True)
+
+                    # Jika approx 4 titik dan luasnya tidak memotong mask (>= 88% rotated rect), pakai approx
+                    if len(approx) == 4 and cv2.contourArea(approx) >= (rect_area * 0.88):
+                        quad = approx.reshape(4, 2)
+                    else:
+                        quad = box
+
+                    ordered_pts = _order_corners(quad)
+                    corners = [[float(p[0]), float(p[1])] for p in ordered_pts]
+                    xs = [p[0] for p in corners]
+                    ys = [p[1] for p in corners]
+                    x1, y1 = min(xs), min(ys)
+                    x2, y2 = max(xs), max(ys)
         except Exception as e:
             print(f"YOLO mask parsing warning: {e}")
             corners = None
 
     # Fallback ke bounding box jika mask tidak tersedia / gagal
     if x1 is None:
-        raw_box = boxes.xyxy[best].tolist()
-        if scale != 1.0:
-            x1, y1, x2, y2 = [coord / scale for coord in raw_box]
-        else:
-            x1, y1, x2, y2 = raw_box
+        x1 = (x1_lb - pad_x) / total_scale
+        y1 = (y1_lb - pad_y) / total_scale
+        x2 = (x2_lb - pad_x) / total_scale
+        y2 = (y2_lb - pad_y) / total_scale
 
         corners = [
             [float(x1), float(y1)],
@@ -1563,9 +1633,7 @@ def _detect_boundary_yolo(img):
         ]
 
     # Bersihkan memori inferensi seketika
-    del result
-    if infer_img is not img:
-        del infer_img
+    del outputs
     import gc
     gc.collect()
 
@@ -1772,30 +1840,98 @@ def get_document_boundary(input_path: str):
 # MARKDOWN CONVERTERS (FOR AI / LLM OPTIMIZATION)
 # =============================================
 
+def _ocr_pil_image(pil_img) -> str:
+    """Jalankan pytesseract pada PIL Image dengan fallback bahasa ind+eng -> eng."""
+    import pytesseract
+
+    if pil_img.mode not in ("RGB", "L"):
+        pil_img = pil_img.convert("RGB")
+    try:
+        return pytesseract.image_to_string(pil_img, lang="ind+eng").strip()
+    except Exception:
+        return pytesseract.image_to_string(pil_img, lang="eng").strip()
+
+
 def convert_pdf_to_markdown(input_path: str, output_path: str) -> str:
     """
     Convert PDF ke Markdown yang terstruktur rapi dan ramah LLM.
-    Menggunakan pymupdf4llm untuk mempertahankan heading, daftar, dan tabel.
-    Memiliki fallback ke PyMuPDF fitz jika terjadi anomali pada dokumen tertentu.
+    - Menggunakan pymupdf4llm (per halaman) untuk mempertahankan heading, daftar, dan tabel.
+    - Halaman tanpa teks digital (hasil scan) otomatis di-OCR (200 DPI + pytesseract).
+    - Halaman campuran (teks digital + gambar tertanam >= 80x80px) mengekstrak teks gambar
+      via OCR jika terbaca, atau menyisipkan placeholder hemat token jika berupa foto/grafik polos.
     """
-    md_text = ""
+    import io
+
+    import fitz
+
+    page_texts = []
     try:
         import pymupdf4llm
-        md_text = pymupdf4llm.to_markdown(input_path)
+        chunks = pymupdf4llm.to_markdown(input_path, page_chunks=True)
+        page_texts = [c.get("text", "") for c in chunks]
     except Exception as e:
         print(f"pymupdf4llm error: {e}, using PyMuPDF fallback")
-        import fitz
-        doc = fitz.open(input_path)
-        pages_content = []
-        for i, page in enumerate(doc):
-            text = page.get_text("text").strip()
-            if text:
-                pages_content.append(f"<!-- Page {i+1} -->\n\n{text}")
-        doc.close()
-        md_text = "\n\n---\n\n".join(pages_content)
 
+    doc = fitz.open(input_path)
+    pages_output = []
+    try:
+        for i, page in enumerate(doc):
+            page_md = page_texts[i].strip() if i < len(page_texts) else page.get_text("text").strip()
+
+            if not page_md:
+                # Halaman tanpa teks digital (scan penuh) -> OCR seluruh halaman
+                try:
+                    pix = page.get_pixmap(dpi=200)
+                    img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+                    ocr_text = _ocr_pil_image(img)
+                    if ocr_text:
+                        page_md = f"<!-- Page {i+1} (OCR) -->\n\n{ocr_text}"
+                except Exception as e:
+                    print(f"PDF to Markdown page {i+1} OCR warning: {e}")
+            else:
+                # Halaman teks digital -> cek apakah ada gambar tertanam (grafik/screenshot/bagan)
+                seen_xrefs = set()
+                image_notes = []
+                img_idx = 0
+                for img_info in page.get_images(full=True):
+                    xref = img_info[0]
+                    if xref in seen_xrefs:
+                        continue
+                    seen_xrefs.add(xref)
+                    try:
+                        extracted = doc.extract_image(xref)
+                        if not extracted or not extracted.get("image"):
+                            continue
+                        w = extracted.get("width", 0)
+                        h = extracted.get("height", 0)
+                        if w < 80 or h < 80:
+                            continue  # Abaikan ikon/garis dekoratif kecil
+                        img_idx += 1
+                        pil_img = Image.open(io.BytesIO(extracted["image"]))
+                        try:
+                            img_text = _ocr_pil_image(pil_img)
+                        except Exception as ocr_err:
+                            print(f"PDF to Markdown OCR image xref {xref} skipped: {ocr_err}")
+                            img_text = ""
+                        if len(img_text) >= 3:
+                            quoted = "\n".join(f"> {line}" for line in img_text.splitlines() if line.strip())
+                            image_notes.append(f"> **[Teks Gambar {img_idx} - Hal {i+1}]:**\n{quoted}")
+                        else:
+                            image_notes.append(f"![Gambar {img_idx} di Halaman {i+1} diabaikan untuk hemat token]()")
+                    except Exception as e:
+                        print(f"PDF to Markdown image xref {xref} warning: {e}")
+
+                if image_notes:
+                    page_md = f"{page_md}\n\n" + "\n\n".join(image_notes)
+
+            if page_md:
+                pages_output.append(page_md)
+    finally:
+        doc.close()
+
+    md_text = "\n\n---\n\n".join(pages_output)
     if not md_text or not md_text.strip():
-        md_text = "_Tidak ada teks digital yang terdeteksi pada PDF ini. Jika dokumen berupa pindaian/scan gambar, gunakan OCR terlebih dahulu._"
+        md_text = "_Tidak ada teks yang dapat diekstrak dari PDF ini._"
 
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(md_text)
@@ -1832,8 +1968,21 @@ def convert_word_to_markdown(input_path: str, output_path: str) -> str:
     md_text = ""
     try:
         import mammoth
+
+        img_counter = 0
+
+        def _strip_docx_image(image):
+            nonlocal img_counter
+            img_counter += 1
+            alt_text = (getattr(image, "alt_text", None) or "").strip()
+            label = f"Gambar {img_counter}: {alt_text}" if alt_text else f"Gambar {img_counter} diabaikan untuk hemat token"
+            return {"src": "", "alt": label}
+
         with open(target_docx, "rb") as docx_file:
-            result = mammoth.convert_to_markdown(docx_file)
+            result = mammoth.convert_to_markdown(
+                docx_file,
+                convert_image=mammoth.images.img_element(_strip_docx_image),
+            )
             md_text = result.value
     except Exception as e:
         print(f"mammoth error: {e}, using python-docx fallback")
